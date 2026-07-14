@@ -4,6 +4,8 @@ An unofficial, single-page reviewer for the **AWS Certified Solutions Architect 
 
 ## Live site
 
+This live version is deployed via AWS S3 + CloudFront.
+
 Visit the deployed reviewer here:
 
 [https://d30o4q9j8q2plm.cloudfront.net/](https://d30o4q9j8q2plm.cloudfront.net/)
