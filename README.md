@@ -1,6 +1,12 @@
-# Architect Review — AWS SAA-C03 Study Hub
+# Architect Review - AWS SAA-C03 Study Hub
 
-An unofficial, single-page reviewer for the **AWS Certified Solutions Architect – Associate (SAA-C03)** exam. It follows the official AWS exam blueprint and uses only AWS-owned documentation and training pages as learning references.
+An unofficial, single-page reviewer for the **AWS Certified Solutions Architect - Associate (SAA-C03)** exam. It follows the official AWS exam blueprint and uses only AWS-owned documentation and training pages as learning references.
+
+## Live site
+
+Visit the deployed reviewer here:
+
+[https://d30o4q9j8q2plm.cloudfront.net/](https://d30o4q9j8q2plm.cloudfront.net/)
 
 ## Features
 
