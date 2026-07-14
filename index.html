@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An unofficial, source-linked study hub for the AWS Certified Solutions Architect - Associate SAA-C03 exam.">
+  <title>Architect Review — AWS SAA-C03 Study Hub</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#dashboard" data-route="dashboard" aria-label="Architect Review dashboard">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M4 18h16M6.5 15.5 12 4l5.5 11.5M8.5 12h7"/></svg>
+      </span>
+      <span><strong>Architect Review</strong><small>AWS SAA-C03 study hub</small></span>
+    </a>
+    <nav class="primary-nav" aria-label="Primary navigation">
+      <button class="nav-button active" data-view="dashboard" aria-label="Dashboard">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z"/></svg>
+        <span>Dashboard</span>
+      </button>
+      <button class="nav-button" data-view="study" aria-label="Study">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v17H6.5A2.5 2.5 0 0 0 4 22V5.5ZM20 5.5A2.5 2.5 0 0 0 17.5 3H13v17h4.5A2.5 2.5 0 0 1 20 22V5.5Z"/></svg>
+        <span>Study</span>
+      </button>
+      <button class="nav-button" data-view="practice" aria-label="Practice">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="m9 12 2 2 4-5"/></svg>
+        <span>Practice</span>
+      </button>
+      <button class="nav-button" data-view="flashcards" aria-label="Cards">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="m7 5 .6-1.5A2 2 0 0 1 10 2.3l9.4 3.4A2 2 0 0 1 20.6 8L18 15"/></svg>
+        <span>Cards</span>
+      </button>
+      <button class="nav-button" data-view="resources" aria-label="Resources">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M10 14 21 3M19 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6"/></svg>
+        <span>Resources</span>
+      </button>
+    </nav>
+    <div class="header-actions">
+      <span class="exam-chip"><span class="status-dot"></span>SAA-C03</span>
+      <button class="icon-button" id="reset-progress" type="button" aria-label="Reset saved progress" title="Reset progress">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <section id="dashboard-view" class="view active" aria-labelledby="dashboard-title"></section>
+    <section id="study-view" class="view" aria-labelledby="study-title"></section>
+    <section id="practice-view" class="view" aria-labelledby="practice-title"></section>
+    <section id="flashcards-view" class="view" aria-labelledby="flashcards-title"></section>
+    <section id="resources-view" class="view" aria-labelledby="resources-title"></section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-backdrop" id="confirm-modal" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <span class="modal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.8 2.6 17.1A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.9L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
+      </span>
+      <h2 id="modal-title">Reset all progress?</h2>
+      <p>This clears completed modules, mastered cards, and exam history stored in this browser.</p>
+      <div class="modal-actions">
+        <button class="button secondary" id="cancel-reset">Cancel</button>
+        <button class="button danger" id="confirm-reset">Reset progress</button>
+      </div>
+    </section>
+  </div>
+
+  <noscript><div class="noscript">This reviewer needs JavaScript to run quizzes and save progress.</div></noscript>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
