@@ -1,0 +1,101 @@
+name: Deploy reviewer to CloudFront
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: cloudfront-production
+      url: https://d30o4q9j8q2plm.cloudfront.net/
+    concurrency:
+      group: cloudfront-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      DEPLOY_REGION: ${{ vars.AWS_DEPLOY_REGION }}
+      SITE_BUCKET: ${{ vars.AWS_SITE_BUCKET }}
+      DISTRIBUTION_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
+      SITE_URL: https://d30o4q9j8q2plm.cloudfront.net/
+      # Every file the site needs. index.html goes last, after the files it loads.
+      # A new file must also be added to the deploy role's upload permission.
+      SITE_FILES: styles.css data.js app.js index.html
+      AWS_PAGER: ""
+
+    steps:
+      # Always deploy the current main tip, even if an older merge run starts late.
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - name: Validate deployment inputs
+        shell: bash
+        run: |
+          for file in $SITE_FILES; do test -s "$file"; done
+          node --check data.js
+          node --check app.js
+          : "${DEPLOY_ROLE_ARN:?Set AWS_DEPLOY_ROLE_ARN in cloudfront-production}"
+          : "${DEPLOY_REGION:?Set AWS_DEPLOY_REGION in cloudfront-production}"
+          : "${SITE_BUCKET:?Set AWS_SITE_BUCKET in cloudfront-production}"
+          : "${DISTRIBUTION_ID:?Set AWS_CLOUDFRONT_DISTRIBUTION_ID in cloudfront-production}"
+
+      - name: Authenticate to AWS
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.DEPLOY_REGION }}
+          role-session-name: reviewer-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload the reviewer
+        shell: bash
+        run: |
+          for file in $SITE_FILES; do
+            case "$file" in
+              *.html) type='text/html; charset=utf-8' ;;
+              *.css) type='text/css; charset=utf-8' ;;
+              *.js) type='text/javascript; charset=utf-8' ;;
+              *) echo "No content type set for $file" >&2; exit 1 ;;
+            esac
+            aws s3api put-object \
+              --bucket "$SITE_BUCKET" \
+              --key "$file" \
+              --body "$file" \
+              --content-type "$type" \
+              --cache-control 'no-cache' \
+              --query VersionId --output text
+          done
+
+      - name: Refresh the CloudFront cache
+        shell: bash
+        run: |
+          paths=(/)
+          for file in $SITE_FILES; do paths+=("/$file"); done
+          invalidation_id="$(aws cloudfront create-invalidation \
+            --distribution-id "$DISTRIBUTION_ID" \
+            --paths "${paths[@]}" \
+            --query Invalidation.Id --output text)"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$DISTRIBUTION_ID" --id "$invalidation_id"
+
+      - name: Verify every live file
+        shell: bash
+        run: |
+          check() {
+            curl --fail --silent --show-error --compressed --retry 3 \
+              --max-time 30 "$SITE_URL$1" --output "$RUNNER_TEMP/live"
+            cmp "$2" "$RUNNER_TEMP/live"
+            echo "Live and main match: /$1"
+          }
+          check '' index.html
+          for file in $SITE_FILES; do check "$file" "$file"; done
+          printf 'Published commit `%s` to %s\n' "$(git rev-parse HEAD)" "$SITE_URL" >> "$GITHUB_STEP_SUMMARY"
