@@ -87,7 +87,13 @@ async function changeSaved(edit) {
     }
   };
   try {
-    return navigator.locks ? await navigator.locks.request(KEY, write) : write();
+    if (!navigator.locks) return write();
+    return await navigator.locks.request(KEY, async () => {
+      const done = write();
+      // Firefox and Safari show a save to other tabs a moment later. Keep the lock until they can read it.
+      await new Promise(next => setTimeout(next, 50));
+      return done;
+    });
   } catch (e) {
     return write(); // locks are not allowed here
   }
