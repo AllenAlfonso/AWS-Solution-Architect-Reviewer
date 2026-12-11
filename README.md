@@ -40,6 +40,12 @@ Then visit `http://127.0.0.1:8081/`.
 | `DESIGN.md` | The design rules |
 | `PRODUCT.md` | What the app does and its limits |
 
+## Production deployments
+
+GitHub Actions deploys every update to `main`. [The workflow](.github/workflows/deploy-cloudfront.yml) uploads `index.html`, `styles.css`, `app.js` and `data.js` to S3, refreshes CloudFront, then checks that each live file matches `main`.
+
+The GitHub environment `cloudfront-production` supplies `AWS_DEPLOY_ROLE_ARN`, `AWS_DEPLOY_REGION`, `AWS_SITE_BUCKET` and `AWS_CLOUDFRONT_DISTRIBUTION_ID`. The AWS role uses GitHub OIDC for temporary credentials, so no AWS keys are stored. It can only upload those four files and refresh this site's distribution. To add a site file, add it to `SITE_FILES` in the workflow and to the role's upload permission.
+
 ## About the 72% line
 
 72% is a study benchmark used by this app. It is not an AWS scaled score. The real exam is scored from 100 to 1,000 and needs 720 to pass.
