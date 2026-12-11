@@ -1,34 +1,48 @@
-# Architect Review - AWS SAA-C03 Study Hub
+# AWS Solution Architect Associate Reviewer
 
-An unofficial, single-page reviewer for the **AWS Certified Solutions Architect - Associate (SAA-C03)** exam. It follows the official AWS exam blueprint and uses only AWS-owned documentation and training pages as learning references.
+An unofficial study site for the **AWS Certified Solutions Architect - Associate (SAA-C03)** exam: timed practice exams, a study guide and flashcards, each linked to the AWS page it comes from.
 
 ## Live site
 
-This live version is deployed via AWS S3 + CloudFront.
-
-Visit the deployed reviewer here:
-
-[https://d30o4q9j8q2plm.cloudfront.net/](https://d30o4q9j8q2plm.cloudfront.net/)
+[https://d30o4q9j8q2plm.cloudfront.net/](https://d30o4q9j8q2plm.cloudfront.net/) (AWS S3 + CloudFront)
 
 ## Features
 
-- Dashboard with study completion, card mastery, exam history, and domain-level accuracy
-- 14 study modules aligned to the official SAA-C03 task statements
-- Original 10-question sprints, domain drills, and 65-question/130-minute simulations
-- Service and architecture flashcards with mastery tracking
-- Official AWS resource library with direct links
-- LocalStorage persistence; no account or backend required
-- Responsive, keyboard-accessible interface
+- Short exam (10 questions, 20 minutes) and full exam (65 questions, 130 minutes) with a timer, pause, flags and keyboard shortcuts
+- Untimed drills for each of the 4 exam domains
+- Answer order shuffled for every exam
+- A reload keeps the open exam: questions, answers, flags and clock
+- Review of every past exam with the explanation and AWS source for each question
+- Question sheet that marks every question as right, wrong or not seen, by exam task
+- Study guide with 14 modules, one for each official exam task
+- 42 flashcards with search, shuffle and mastery tracking
+- Light (Paper) and dark (Ink) themes, from small phones to 4K monitors
+- Progress saved in your browser. No account or backend
 
 ## Run locally
 
 Open `index.html` directly, or serve the folder:
 
 ```powershell
-python -m http.server 8080
+python -m http.server 8081 --bind 127.0.0.1
 ```
 
-Then visit `http://localhost:8080`.
+Then visit `http://127.0.0.1:8081/`.
+
+## Files
+
+| File | What it holds |
+| --- | --- |
+| `index.html` | Page shell, top bar and menu |
+| `styles.css` | All styles, both themes and every screen size |
+| `app.js` | Exams, scores, saving, review and pages |
+| `data.js` | Questions, flashcards, modules and AWS links |
+| `DESIGN.md` | The design rules |
+| `PRODUCT.md` | What the app does and its limits |
+
+## About the 72% line
+
+72% is a study benchmark used by this app. It is not an AWS scaled score. The real exam is scored from 100 to 1,000 and needs 720 to pass.
 
 ## Content note
 

@@ -1,545 +1,699 @@
-(() => {
-  "use strict";
+'use strict';
+/* ---------- Content ---------- */
+const { domains: DOMAINS, modules, flashcards: FLASHCARDS, resources, questions: ALL_QUESTIONS, links } = window.SAA_DATA;
+const LETTERS = 'ABCDE';
+const ENOUGH = 5; // answers needed before a task is ranked, or all of them when a task has fewer
+const PASS = 72; // study benchmark used by this app, not an AWS scaled score
+const HISTORY_LIMIT = 20;
+/* How many questions each exam takes from each domain. The full exam follows the official weights. */
+const EXAMS = {
+  short: { name: 'Short exam', min: 20, mix: { 1: 3, 2: 3, 3: 2, 4: 2 } },
+  full: { name: 'Full exam', min: 130, mix: { 1: 20, 2: 17, 3: 15, 4: 13 } }
+};
+for (const e of Object.values(EXAMS)) e.n = Object.values(e.mix).reduce((a, b) => a + b);
+const OLD_NAMES = { 'Quick sprint': EXAMS.short.name, 'Exam simulation': EXAMS.full.name };
 
-  const DATA = window.SAA_DATA;
-  const STORAGE_KEY = "architectReviewSaaC03V1";
-  const views = ["dashboard", "study", "practice", "flashcards", "resources"];
-  const $ = (selector, root = document) => root.querySelector(selector);
-  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const safe = value => String(value ?? "").replace(/[&<>'"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[ch]));
-  const externalIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M10 14 21 3M19 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6"/></svg>';
-  const checkIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
-  const arrowIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
-  const clockIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-  const questionIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.4 2.4 0 1 1 3.6 2.1c-.8.5-1.3.9-1.3 1.9M12 17h.01"/></svg>';
-  const bookIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v17H6.5A2.5 2.5 0 0 0 4 22V5.5ZM20 5.5A2.5 2.5 0 0 0 17.5 3H13v17h4.5A2.5 2.5 0 0 1 20 22V5.5Z"/></svg>';
-  const cardsIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="15" height="14" rx="2"/><path d="m7 5 .6-1.5A2 2 0 0 1 10 2.3l9.4 3.4A2 2 0 0 1 20.6 8L18 15"/></svg>';
-  const targetIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>';
+const $ = id => document.getElementById(id);
+const view = $('view'), dlg = $('dlg');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const icon = d => '<svg class="icon" viewBox="0 0 18 18" aria-hidden="true"><path d="' + d + '"/></svg>';
+const ICON = { yes: 'M3 9.5l4 4 8-9', no: 'M4 4l10 10M14 4L4 14', flag: 'M4 16V2.5h10L11.5 6 14 9.5H4', go: 'M6.5 3.5L12 9l-5.5 5.5', down: 'M3.5 6.5L9 12l5.5-5.5', none: '' };
+const COUNT = ['', 'one', 'two', 'three', 'four'];
+const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
+const moduleById = id => modules.find(m => m.id === id);
+const taskTitle = id => id + ' ' + (moduleById(id) || {}).title;
+const inDomain = d => ALL_QUESTIONS.filter(q => q.d === +d);
+const questionById = new Map(ALL_QUESTIONS.map(q => [q.id, q]));
+function shuffle(list) {
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+const clock = s => {
+  const h = Math.floor(s / 3600), two = n => String(n).padStart(2, '0');
+  return (h ? h + ':' : '') + two(Math.floor(s % 3600 / 60)) + ':' + two(s % 60);
+};
+const took = s => s < 60 ? plural(s, 'second') : plural(Math.round(s / 60), 'minute');
 
-  let state = loadState();
-  let currentView = "dashboard";
-  let currentModule = state.lastModule || "1.1";
-  let resultReviewFilter = "all";
-  let flashFilter = "All";
-  let flashIndex = 0;
-  let flashFlipped = false;
-  let exam = null;
-  let timerHandle = null;
-  let toastHandle = null;
+/* ---------- Answers ---------- */
+const many = q => q.c.length > 1;
+const isAnswered = (q, a) => a?.length === q.c.length;
+const isRight = (q, a) => isAnswered(q, a) && q.c.every(i => a.includes(i));
+function answerState(q, a) {
+  if (!a?.length) return 'blank';
+  return !isAnswered(q, a) ? 'partial' : isRight(q, a) ? 'right' : 'wrong';
+}
 
-  function loadState() {
+/* ---------- Saved data ----------
+   One key holds everything. Every change reads the saved copy first and writes it
+   back inside a lock, so two open tabs cannot overwrite each other. */
+const KEY = 'architectReviewSaaC03V1';
+function legacyExamId(record) {
+  // Older results have no ID. The same record always gets the same one.
+  let hash = 2166136261;
+  const data = JSON.stringify(record);
+  for (let i = 0; i < data.length; i++) hash = Math.imul(hash ^ data.charCodeAt(i), 16777619);
+  return 'legacy-' + (Date.parse(record.date) || 0) + '-' + (hash >>> 0).toString(36);
+}
+function readSaved() {
+  const raw = localStorage.getItem(KEY);
+  let saved = null;
+  try { saved = JSON.parse(raw); } catch (e) { /* unreadable data counts as empty */ }
+  const list = x => Array.isArray(x) ? x : [];
+  return {
+    completedModules: list(saved?.completedModules),
+    masteredCards: list(saved?.masteredCards),
+    history: list(saved?.history).filter(r => r && Number(r.total) > 0).map(r => r.id ? r : { ...r, id: legacyExamId(r) })
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || 0), // newest first
+    lastModule: saved?.lastModule || null
+  };
+}
+function getSaved() {
+  try { return readSaved(); } catch (e) { return { completedModules: [], masteredCards: [], history: [], lastModule: null }; }
+}
+async function changeSaved(edit) {
+  const write = () => {
     try {
-      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return {
-        completedModules: Array.isArray(parsed?.completedModules) ? parsed.completedModules : [],
-        masteredCards: Array.isArray(parsed?.masteredCards) ? parsed.masteredCards : [],
-        history: Array.isArray(parsed?.history) ? parsed.history.slice(0, 20) : [],
-        lastModule: parsed?.lastModule || "1.1"
-      };
-    } catch (_) {
-      return { completedModules: [], masteredCards: [], history: [], lastModule: "1.1" };
+      const saved = readSaved();
+      edit(saved);
+      localStorage.setItem(KEY, JSON.stringify(saved));
+      return true;
+    } catch (e) {
+      return false; // storage is full or turned off
     }
+  };
+  try {
+    return navigator.locks ? await navigator.locks.request(KEY, write) : write();
+  } catch (e) {
+    return write(); // locks are not allowed here
   }
+}
+const saveExamResult = record => changeSaved(saved => {
+  if (!saved.history.some(r => r.id === record.id)) saved.history = [record, ...saved.history].slice(0, HISTORY_LIMIT);
+});
+/* Put an item in or take it out of a saved list, whatever another tab did meanwhile. */
+const setListed = (list, id, on) => changeSaved(saved => {
+  saved[list] = saved[list].filter(x => x !== id).concat(on ? [id] : []);
+});
+function cannotSave() {
+  ask('<h2 id="dlg-title">Could not save</h2><p>This browser did not allow the change. Its storage may be full or turned off.</p>' +
+    '<form method="dialog" class="acts"><button class="btn btn-ink">Close</button></form>', () => {});
+}
 
-  function saveState() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+/* ---------- Scores ---------- */
+const examName = r => OLD_NAMES[r.label] || r.label || 'Exam';
+const isDrill = r => r.mode ? r.mode === 'domain' : ![EXAMS.short.n, EXAMS.full.n].includes(r.total);
+const when = r => new Date(r.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+/* Saved results, oldest first. Results from before questions were saved only have
+   totals, so their wrong and blank answers cannot be told apart. */
+function results(history = getSaved().history) {
+  return history.map(r => {
+    const states = (r.questions || []).map(q => answerState(q, q.a));
+    const count = s => states.filter(x => x === s).length;
+    const open = states.length > 0, right = open ? count('right') : Number(r.correct) || 0, blank = count('blank');
+    return { r, open, right, blank, partial: count('partial'), wrong: r.total - right - blank };
+  }).reverse();
+}
+const share = list => list.length ? Math.round(sum(list, x => x.right) / sum(list, x => x.r.total) * 100) : 0;
+/* Task totals. Weakest first. Tasks with too few answers to judge go after the rest. */
+const judged = t => t.n > 0 && t.n >= Math.min(ENOUGH, t.n + t.open);
+const weakest = (a, b) => {
+  const group = t => judged(t) ? 0 : t.n ? 1 : 2;
+  return group(a) - group(b) || (a.n && a.pct - b.pct) || a.t.localeCompare(b.t);
+};
+function tally(entries) { // [task, true | false | null for no complete answer]
+  const byTask = {};
+  for (const [t, ok] of entries) {
+    const x = byTask[t] = byTask[t] || { t, right: 0, wrong: 0, open: 0 };
+    x[ok == null ? 'open' : ok ? 'right' : 'wrong']++;
   }
+  return Object.values(byTask).map(x => ({ ...x, n: x.right + x.wrong, pct: Math.round(x.right / (x.right + x.wrong) * 100) })).sort(weakest);
+}
+/* Use the latest complete answer for each question when measuring progress. */
+function progress(history) {
+  const last = new Map();
+  history.slice().reverse().forEach(r => (r.questions || []).forEach(q => {
+    const s = answerState(q, q.a);
+    if ((s === 'right' || s === 'wrong') && questionById.has(q.id)) last.set(q.id, s === 'right');
+  }));
+  return { last, tasks: tally(ALL_QUESTIONS.map(q => [q.t, last.get(q.id)])) };
+}
 
-  function toast(message) {
-    const el = $("#toast");
-    el.textContent = message;
-    el.classList.add("show");
-    clearTimeout(toastHandle);
-    toastHandle = setTimeout(() => el.classList.remove("show"), 2400);
+/* ---------- Overview ---------- */
+const savedNote = 'Results stay in this browser. Only the last twenty are kept.';
+const row = (side, work, cls) => '<section class="row' + (cls ? ' ' + cls : '') + '"><div class="side"><div class="stick">' + side + '</div></div>' + work + '</section>';
+/* The exam drawn as empty answers: one circle per question, filled once answered. */
+function bubbles(n, done) {
+  return '<span class="bubbles" aria-hidden="true" style="--cols:' + (n === 100 ? 10 : n > 20 ? 13 : 5) + '">' + Array.from({ length: n }, (_, i) => '<i' + (done && done(i) ? ' class="on"' : '') + ' style="--i:' + i + '"></i>').join('') + '</span>';
+}
+function starts() {
+  const block = (tag, cls, n, extra, name, text, act) => '<' + tag + ' class="start' + cls + '"><span class="n"' + n + '</span>' + extra + '<span class="foot"><span><b>' + name + '</b>' + text + '</span><span class="go">' + act + icon(ICON.go) + '</span></span></' + tag.split(' ')[0] + '>';
+  if (exam) {
+    const total = exam.qs.length, f = exam.flags.size;
+    return '<div class="starts live">' + block('a href="#exam"', '', ' data-clock>', '', esc(exam.name), 'On question ' + (exam.i + 1), 'Return to exam') +
+      block('button type="button" id="pause"', ' dark', '>' + answered(), bubbles(total, i => isAnswered(exam.qs[i], exam.a[i])), 'of ' + total + ' answered', f ? f + ' flagged' : 'Nothing flagged', exam.paused == null ? 'Pause' : 'Paused') + '</div>';
   }
+  return '<div class="starts">' + Object.entries(EXAMS).map(([k, e]) =>
+    block('button type="button" data-start="' + k + '"', k === 'full' ? ' dark' : '', '>' + e.n, bubbles(e.n), e.name, e.n + ' questions, ' + e.min + ' minutes', 'Start')).join('') + '</div>';
+}
+/* One row per exam task, one mark per question, under a heading for each domain. */
+const marks = (n, c) => ('<i class="' + c + '"></i>').repeat(Math.max(0, n));
+function figures(t) {
+  return t.n ? '<span class="num of">' + t.right + ' of ' + t.n + '</span><span class="num pct' + (t.pct < PASS ? ' low' : '') + '">' + t.pct + '%</span>' : '<span class="num none">' + t.open + '<span> question' + (t.open === 1 ? '' : 's') + '</span></span>';
+}
+const domainHead = (d, extra = '', h = 'h3') => '<div class="group"><' + h + '>' + esc(DOMAINS[d].full) + '<small>Domain ' + d + ', ' + DOMAINS[d].weight + '% of the exam</small></' + h + '>' + extra + '</div>';
+function sheet(tasks) {
+  return '<div class="sheet">' + Object.keys(DOMAINS).map(d => {
+    const mine = tasks.filter(t => t.t[0] === d);
+    if (!mine.length) return '';
+    const all = { right: sum(mine, t => t.right), n: sum(mine, t => t.n), open: sum(mine, t => t.open) };
+    all.pct = Math.round(all.right / all.n * 100);
+    return domainHead(d, figures(all)) + mine.map(t =>
+      '<a class="topic" href="#study/' + t.t + '"><b>' + esc(taskTitle(t.t)) + '</b><span class="marks" aria-hidden="true">' + marks(t.right, 'r') + marks(t.wrong, 'w') + marks(t.open, 'o') + '</span>' + figures(t) + '</a>').join('');
+  }).join('') + '</div>';
+}
+/* Domain drills are untimed and cover one domain, so these figures leave them out. */
+const LATEST = 3; // exams that count towards current readiness
+function dashboard(everything) {
+  const all = everything.filter(x => !isDrill(x.r)), n = all.length, latest = all.slice(-LATEST), ready = share(latest), accuracy = share(all);
+  const known = all.filter(x => x.open), asked = sum(known, x => x.r.total), old = n - known.length;
+  const best = all.reduce((b, x) => !b || x.r.score >= b.score ? x.r : b, null);
+  const short = all.filter(x => x.r.total === EXAMS.short.n).length, full = n - short;
+  const note = !n ? 'Finish your first exam to set a baseline.'
+    : ready >= PASS ? 'You are at or above the ' + PASS + '% study benchmark. Keep going over your weaker tasks.'
+    : plural(PASS - ready, 'point') + ' to go to the ' + PASS + '% study benchmark.';
+  const without = text => !known.length ? 'Older results did not save answers' : text + (old ? '. ' + plural(old, 'older result') + ' not counted' : '');
+  const line = (label, text, value, low) => '<div><dt>' + label + '<small>' + (n ? text : 'No exams yet') + '</small></dt><dd' + (n && low ? ' class="low"' : '') + '>' + value + '</dd></div>';
+  return row('<h2>Your results</h2><p>' + note + '</p><p class="soft">' + PASS + '% is a study benchmark, not an AWS scaled score. The real exam needs 720 out of 1,000. Domain drills are not counted here.</p>',
+    '<div class="dash"><div class="ready"><h3>Current readiness</h3><p class="n' + (n && ready < PASS ? ' low' : '') + '">' + ready + '<span>/ 100</span></p><div class="gauge">' + bubbles(100, i => i < ready) + '<span class="goal num" aria-hidden="true">' + PASS + '</span></div><p class="from">' +
+    (n > 1 ? 'From your last ' + COUNT[latest.length] + ' exams' : n ? 'From your first exam' : 'Fills in after your first exam') + '</p></div><dl class="figures">' +
+    line('Best score', best && examName(best) + ', ' + when(best), (best ? best.score : 0) + '%', best && best.score < PASS) +
+    line('Overall accuracy', sum(all, x => x.right) + ' of ' + sum(all, x => x.r.total) + ' right', accuracy + '%', accuracy < PASS) +
+    line('Questions answered', without('Fully answered out of ' + asked + ' asked'), asked - sum(known, x => x.blank + x.partial)) +
+    line('Exams taken', [short && short + ' short', full && full + ' full'].filter(Boolean).join(', '), n) +
+    line('Exams completed', without('With every question answered'), known.filter(x => !x.blank && !x.partial).length) + '</dl></div>');
+}
+/* Every saved exam as its own marked sheet, newest first. */
+let allShown = false;
+const RECENT = 5;
+function examHistory(all) {
+  const items = all.slice().reverse().slice(0, allShown ? HISTORY_LIMIT : RECENT).map(({ r, right, wrong, blank, open }) => {
+    const time = new Date(r.date).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const body = '<span class="what"><b>' + esc(examName(r)) + '</b><small>' + when(r) + ', ' + time + '</small></span><span class="marks" aria-hidden="true">' + marks(right, 'r') + marks(wrong, 'w') + marks(blank, 'o') + '</span>' +
+      '<span class="sums"><b>' + right + ' of ' + r.total + ' right</b><small>' + wrong + (open ? ' wrong' : ' wrong or blank') + (blank ? ', ' + blank + ' blank' : '') + '</small></span><span class="score' + (r.score < PASS ? ' low' : '') + '">' + r.score + '%</span>';
+    return '<li>' + (open ? '<button type="button" data-review="' + esc(r.id) + '">' + body + '<span class="go">Review' + icon(ICON.go) + '</span></button>' : '<div>' + body + '</div>') + '</li>';
+  }).join('');
+  const older = all.some(x => !x.open) ? 'Results without a Review button are from before answers were saved. ' : '';
+  const more = all.length > RECENT ? '<button class="older" type="button" id="older" aria-expanded="' + allShown + '">' + (allShown ? 'Show the latest ' + RECENT : 'Show all ' + all.length + ' results') + icon(ICON.down) + '</button>' : '';
+  return row('<h2>Recent exam history</h2><p>' + (all.length ? 'One mark for each question. Open an exam to go through your answers. ' : '') + older + savedNote + '</p>' + (all.length ? '<button class="link" type="button" id="clear">Clear saved progress</button>' : ''),
+    all.length ? '<div><ul class="hist">' + items + '</ul>' + more + '</div>' : '<div class="empty"><strong>No exams yet</strong>Each exam you finish is listed here with its score, its marks and every question ready to review.</div>');
+}
+/* Two cards are dealt once per visit, so the page stays still while you use it. */
+const dealt = shuffle(FLASHCARDS).slice(0, 2);
+const doneCount = saved => modules.filter(m => saved.completedModules.includes(m.id)).length;
+const masteredCount = saved => FLASHCARDS.filter(c => saved.masteredCards.includes(c.id)).length;
+function between(weak, saved) {
+  const m = moduleById(weak ? weak.t : saved.lastModule) || modules[0], done = doneCount(saved), known = masteredCount(saved);
+  return row('<h2>Between exams</h2><p>Read one module or turn a card.' + (done || known ? ' So far: ' + plural(done, 'module') + ' completed, ' + plural(known, 'card') + ' mastered.' : '') + '</p><div class="links"><a href="#study">All ' + modules.length + ' modules</a><a href="#cards">All ' + FLASHCARDS.length + ' flashcards</a></div>',
+    '<div class="between"><a class="card" href="#study/' + m.id + '"><span class="front">' + esc(m.title) + '<small>' + (weak ? 'Your weakest task, ' + weak.pct + '%' : 'Module ' + m.id) + '<b>Read the notes' + icon(ICON.go) + '</b></small></span></a>' +
+    dealt.map(c => cardHtml(c, false, true)).join('') + '</div>');
+}
+function showOverview() {
+  const saved = getSaved(), all = results(saved.history), { last, tasks } = progress(saved.history), answeredCount = last.size, right = [...last.values()].filter(Boolean).length;
+  const weak = tasks.find(t => judged(t) && t.pct < PASS);
+  const lede = exam ? (exam.paused != null ? 'The exam is paused. Return to it when you are ready.' : exam.min ? 'The clock keeps running while you look around. Go back to it, or pause.' : 'This drill has no clock. Go back to it when you are ready.')
+    : weak ? 'You miss <a href="#study/' + weak.t + '">' + esc(moduleById(weak.t).title) + '</a> most. Read those notes first, or go straight in.'
+    : answeredCount ? 'No task with enough answers to judge is below ' + PASS + '%. Keep going until the sheet is full.'
+    : 'New here? Take the short one. In ' + EXAMS.short.min + ' minutes you will know which tasks need work.';
+  const pending = finished?.status === 'failed' ? '<p class="soft">Your latest result still needs to be saved. <a href="#exam">Return to result</a></p>' : '';
+  const key = (c, label, n) => '<li><i class="' + c + '"></i>' + label + '<span class="num">' + n + '</span></li>';
+  view.innerHTML = row('<h1>' + (exam ? 'Your exam is still open' : 'Which exam today?') + '</h1><p>' + lede + '</p>' + pending, starts(), 'hero') + dashboard(all) + examHistory(all) +
+    row('<h2>' + ALL_QUESTIONS.length + ' questions, one mark each</h2><ul class="legend">' + key('r', 'Right last time', right) + key('w', 'Wrong last time', answeredCount - right) + key('o', 'Still unanswered', ALL_QUESTIONS.length - answeredCount) + '</ul>' +
+      '<p class="soft">' + (answeredCount ? 'One row for each exam task, weakest first in each domain, based on your latest complete answers. A red percentage is under the ' + PASS + '% study benchmark.' : 'One row for each exam task. Marks fill in as you submit complete answers.') + '</p>', sheet(tasks)) +
+    between(weak, saved);
+}
 
-  function setView(view, updateHash = true) {
-    if (!views.includes(view)) view = "dashboard";
-    currentView = view;
-    $$(".view").forEach(el => {
-      const active = el.id === `${view}-view`;
-      el.classList.toggle("active", active);
-      el.hidden = !active;
-      el.setAttribute("aria-hidden", String(!active));
-    });
-    $$(".nav-button").forEach(el => {
-      const active = el.dataset.view === view;
-      el.classList.toggle("active", active);
-      if (active) el.setAttribute("aria-current", "page");
-      else el.removeAttribute("aria-current");
-    });
-    if (updateHash && location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
-    renderView(view);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+/* ---------- Exam ----------
+   The clock compares the time now with the time the exam started, so it stays right
+   when the computer sleeps. While paused, `paused` holds the time used so far.
+   Questions are copied into the exam with their options already shuffled. */
+const DRAFT_KEY = 'architectReviewAttempt';
+const newExamId = kind => kind + '-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+let exam = null, finished = null, ticker = null, canRecover = true;
+const wide = matchMedia('(min-width:901px)');
+let mapOpen = wide.matches;
+const used = () => Math.max(0, exam.paused ?? Date.now() - exam.start);
+const left = () => exam.min ? Math.max(0, Math.ceil((exam.min * 60000 - used()) / 1000)) : Infinity;
+const clockText = () => exam.min ? clock(left()) : 'Untimed';
+const answered = () => exam.qs.filter((q, i) => isAnswered(q, exam.a[i])).length;
+
+/* Keep the open exam, or a result that is not saved yet, for a reload of this tab. */
+function rememberAttempt() {
+  try {
+    if (exam) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...exam, flags: [...exam.flags] }));
+    else if (finished && finished.status !== 'saved') sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ record: finished.record, timeUp: finished.timeUp }));
+    else sessionStorage.removeItem(DRAFT_KEY);
+    canRecover = true;
+  } catch (e) {
+    canRecover = false;
   }
-
-  function renderView(view) {
-    if (view === "dashboard") renderDashboard();
-    if (view === "study") renderStudy();
-    if (view === "practice") renderPractice();
-    if (view === "flashcards") renderFlashcards();
-    if (view === "resources") renderResources();
-  }
-
-  function historyDomainStats(domain) {
-    let correct = 0, total = 0;
-    state.history.forEach(item => {
-      const row = item.breakdown?.[domain];
-      if (row) { correct += row.correct; total += row.total; }
-    });
-    return { correct, total, percent: total ? Math.round(correct / total * 100) : 0 };
-  }
-
-  function renderDashboard() {
-    const completed = state.completedModules.length;
-    const mastered = state.masteredCards.length;
-    const answered = state.history.reduce((sum, item) => sum + item.total, 0);
-    const best = state.history.length ? Math.max(...state.history.map(item => item.score)) : 0;
-    const domainRows = Object.entries(DATA.domains).map(([id, domain]) => {
-      const stat = historyDomainStats(id);
-      return `<div class="domain-row" style="--domain-color:${domain.color}">
-        <div class="domain-label"><span class="domain-dot"></span><span>${safe(domain.name)} <small>(${domain.weight}%)</small></span></div>
-        <div class="progress-track" aria-label="${safe(domain.name)} accuracy ${stat.percent}%"><div class="progress-bar" style="width:${stat.percent}%"></div></div>
-        <span class="domain-score">${stat.total ? `${stat.percent}%` : "—"}</span>
-      </div>`;
-    }).join("");
-    const historyRows = state.history.slice(0, 4).map(item => `<div class="history-row">
-      <div class="history-score ${item.score < 72 ? "fail" : ""}">${item.score}%</div>
-      <div class="history-copy"><strong>${safe(item.label)}</strong><small>${item.correct}/${item.total} correct · ${safe(formatDate(item.date))}</small></div>
-      <span class="history-time">${safe(formatDuration(item.duration))}</span>
-    </div>`).join("");
-
-    $("#dashboard-view").innerHTML = `
-      <div class="hero">
-        <div>
-          <p class="eyebrow">Official blueprint aligned</p>
-          <h1 id="dashboard-title"><span class="hero-title-accent">AWS</span> Solution Architect Associate Reviewer</h1>
-          <p class="hero-copy">Build the decision-making skills behind secure, resilient, high-performing, and cost-optimized designs—mapped directly to the SAA-C03 exam domains.</p>
-          <div class="hero-actions">
-            <button class="button" data-go="practice">${targetIcon} Start practice</button>
-            <button class="button secondary" data-go="study">${bookIcon} Continue studying</button>
-          </div>
-          <div class="exam-facts" aria-label="Exam facts">
-            <div class="exam-fact"><strong>65</strong><span>questions</span></div>
-            <div class="exam-fact"><strong>130 min</strong><span>exam duration</span></div>
-            <div class="exam-fact"><strong>720</strong><span>scaled pass score</span></div>
-            <div class="exam-fact"><strong>4</strong><span>content domains</span></div>
-          </div>
-        </div>
-        <div class="hero-visual" aria-hidden="true">
-          <div class="blueprint-ring"></div>
-          <div class="score-orbit"><div><strong>${best || "—"}${best ? "%" : ""}</strong><span>${best ? "best practice score" : "practice to calibrate"}</span></div></div>
-          <span class="orbit-label one">SECURE · 30%</span><span class="orbit-label two">RESILIENT · 26%</span>
-        </div>
-      </div>
-      <div class="grid stats-grid">
-        ${statCard("Study coverage", `${completed}/14`, `${Math.round(completed / 14 * 100)}% of blueprint tasks`, bookIcon, "var(--secure)")}
-        ${statCard("Cards mastered", `${mastered}/42`, "service decisions retained", cardsIcon, "var(--performance)")}
-        ${statCard("Questions answered", answered, `${state.history.length} completed session${state.history.length === 1 ? "" : "s"}`, questionIcon, "var(--resilient)")}
-        ${statCard("Best practice score", best ? `${best}%` : "—", "72% study benchmark", targetIcon, "var(--cost)")}
-      </div>
-      <div class="grid two-column">
-        <section class="card card-pad">
-          <div class="card-heading"><h2>Domain performance</h2><button class="text-button" data-go="practice">Practice now</button></div>
-          <div class="domain-list">${domainRows}</div>
-        </section>
-        <section class="card card-pad">
-          <div class="card-heading"><h2>Recent sessions</h2><button class="text-button" data-go="practice">View practice</button></div>
-          <div class="activity-list">${historyRows || `<div class="empty-state">${targetIcon}<div><strong>No sessions yet</strong><br><small>Your practice history will appear here.</small></div></div>`}</div>
-        </section>
-      </div>`;
-    $$('[data-go]', $("#dashboard-view")).forEach(btn => btn.addEventListener("click", () => setView(btn.dataset.go)));
-  }
-
-  function statCard(label, value, detail, icon, color) {
-    return `<article class="card stat-card" style="--stat-color:${color}"><div class="stat-top"><span>${safe(label)}</span><span class="stat-icon">${icon}</span></div><strong class="stat-value">${safe(value)}</strong><span class="stat-detail">${safe(detail)}</span></article>`;
-  }
-
-  function renderStudy() {
-    const module = DATA.modules.find(item => item.id === currentModule) || DATA.modules[0];
-    const domain = DATA.domains[module.domain];
-    const completed = state.completedModules.includes(module.id);
-    const index = DATA.modules.indexOf(module);
-    const nav = DATA.modules.map(item => {
-      const d = DATA.domains[item.domain];
-      return `<button class="module-nav-button ${item.id === module.id ? "active" : ""}" data-module="${item.id}" style="--domain-color:${d.color}">
-        <span class="module-num">${item.id}</span><span><strong>${safe(item.title)}</strong><small>${safe(d.name)}</small></span>
-        ${state.completedModules.includes(item.id) ? `<span class="complete-check">${checkIcon}</span>` : ""}
-      </button>`;
-    }).join("");
-    const concepts = module.concepts.map(item => `<div class="concept"><strong>${safe(item[0])}</strong><p>${safe(item[1])}</p></div>`).join("");
-    const decisions = module.decisions.map(item => `<li>${safe(item)}</li>`).join("");
-    const sources = module.sources.map(item => `<a class="source-link" href="${safe(item[1])}" target="_blank" rel="noopener">${externalIcon}${safe(item[0])}</a>`).join("");
-
-    $("#study-view").innerHTML = `
-      <div class="page-header"><div><p class="eyebrow">14 official task statements</p><h1 id="study-title">Study the blueprint</h1><p>Each module translates one SAA-C03 task into architecture choices, exam signals, and AWS documentation.</p></div><span class="exam-chip"><span class="status-dot"></span>${state.completedModules.length}/14 complete</span></div>
-      <div class="study-layout">
-        <aside class="card study-sidebar"><div class="study-sidebar-title">Exam tasks</div><nav class="module-nav" aria-label="Study modules">${nav}</nav></aside>
-        <article class="card module-article" style="--domain-color:${domain.color}">
-          <header class="module-hero"><span class="domain-tag">Domain ${module.domain} · Task ${module.id} · ${domain.weight}% domain</span><h2>${safe(module.title)}</h2><p>${safe(module.summary)}</p></header>
-          <div class="module-body">
-            <section class="module-section"><h3>Core architecture concepts</h3><div class="concept-grid">${concepts}</div></section>
-            <section class="module-section"><h3>Decision patterns</h3><ul class="decision-list">${decisions}</ul></section>
-            <section class="module-section"><div class="exam-tip"><strong>Exam lens:</strong> ${safe(module.tip)}</div></section>
-            <section class="module-section"><h3>Official AWS sources</h3><div class="source-list">${sources}</div></section>
-            <footer class="module-footer">
-              <button class="button secondary" id="previous-module" ${index === 0 ? "disabled" : ""}>Previous task</button>
-              <button class="button ${completed ? "secondary" : ""}" id="complete-module">${completed ? `${checkIcon} Completed` : `${checkIcon} Mark complete`}</button>
-              <button class="button secondary" id="next-module" ${index === DATA.modules.length - 1 ? "disabled" : ""}>Next task ${arrowIcon}</button>
-            </footer>
-          </div>
-        </article>
-      </div>`;
-    $$('[data-module]', $("#study-view")).forEach(btn => btn.addEventListener("click", () => selectModule(btn.dataset.module)));
-    $("#previous-module").addEventListener("click", () => index > 0 && selectModule(DATA.modules[index - 1].id));
-    $("#next-module").addEventListener("click", () => index < DATA.modules.length - 1 && selectModule(DATA.modules[index + 1].id));
-    $("#complete-module").addEventListener("click", toggleModuleComplete);
-  }
-
-  function selectModule(id) {
-    currentModule = id;
-    state.lastModule = id;
-    saveState();
-    renderStudy();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function toggleModuleComplete() {
-    const i = state.completedModules.indexOf(currentModule);
-    if (i >= 0) { state.completedModules.splice(i, 1); toast("Module marked incomplete."); }
-    else { state.completedModules.push(currentModule); toast("Module completed."); }
-    saveState();
-    renderStudy();
-  }
-
-  function renderPractice() {
-    if (exam?.finished) return renderResults();
-    if (exam) return renderQuestion();
-    const domainButtons = Object.entries(DATA.domains).map(([id, d]) => `<button class="button secondary domain-start" data-domain="${id}" style="border-color:color-mix(in srgb, ${d.color} 35%, var(--border))">${safe(d.name)}</button>`).join("");
-    $("#practice-view").innerHTML = `
-      <div class="page-header"><div><p class="eyebrow">65 original questions</p><h1 id="practice-title">Practice architecture decisions</h1><p>Questions mirror the official response types and domain mix. They are original study items—not official AWS exam questions.</p></div></div>
-      <div class="mode-grid">
-        <article class="card mode-card recommended" style="--mode-color:var(--orange)"><span class="ribbon">START HERE</span><div class="mode-icon">${targetIcon}</div><h2>Quick sprint</h2><p>A weighted 10-question set for a focused daily review across all four domains.</p><div class="mode-meta"><span>${questionIcon}10 questions</span><span>${clockIcon}20 min</span></div><button class="button start-mode" data-mode="quick">Start sprint</button></article>
-        <article class="card mode-card" style="--mode-color:var(--resilient)"><div class="mode-icon">${clockIcon}</div><h2>Exam simulation</h2><p>The full 65-question, 130-minute format with the official SAA-C03 domain weighting.</p><div class="mode-meta"><span>${questionIcon}65 questions</span><span>${clockIcon}130 min</span></div><button class="button secondary start-mode" data-mode="full">Start simulation</button></article>
-        <article class="card mode-card" style="--mode-color:var(--performance)"><div class="mode-icon">${bookIcon}</div><h2>Domain drill</h2><p>Work through every practice question in one exam domain without a timer.</p><div class="mode-meta"><span>${questionIcon}13–20 questions</span><span>${clockIcon}Untimed</span></div><div class="card-actions">${domainButtons}</div></article>
-      </div>
-      <div class="disclaimer"><strong>Scoring note:</strong> AWS reports a scaled score from 100–1,000 with 720 as the minimum passing score. The 72% marker in this app is only a convenient study benchmark; it does not convert raw practice accuracy into an AWS scaled score.</div>`;
-    $$(".start-mode", $("#practice-view")).forEach(btn => btn.addEventListener("click", () => startExam(btn.dataset.mode)));
-    $$(".domain-start", $("#practice-view")).forEach(btn => btn.addEventListener("click", () => startExam("domain", Number(btn.dataset.domain))));
-  }
-
-  function shuffle(items) {
-    const copy = [...items];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
+}
+const isQuestion = q => q && typeof q.q === 'string' && Array.isArray(q.o) && Array.isArray(q.c) && q.c.length > 0 && q.c.every(i => i in q.o);
+function restoreAttempt() {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+    if (!draft) return;
+    if (draft.record?.questions?.length) {
+      if (!getSaved().history.some(r => r.id === draft.record.id)) finished = { record: draft.record, timeUp: !!draft.timeUp, status: 'failed' };
+    } else if (Array.isArray(draft.qs) && draft.qs.length && draft.qs.every(isQuestion) && Array.isArray(draft.a) && Array.isArray(draft.flags) &&
+        draft.i >= 0 && draft.i < draft.qs.length && Number.isFinite(draft.start) && (draft.paused == null || Number.isFinite(draft.paused))) {
+      exam = { ...draft, a: draft.a.map(x => Array.isArray(x) ? x : []), flags: new Set(draft.flags) };
+      ticker = setInterval(tick, 500);
     }
-    return copy;
+    if (!exam && !finished) sessionStorage.removeItem(DRAFT_KEY);
+  } catch (e) {
+    // An unreadable draft does not stop a new exam.
   }
-
-  function startExam(mode, domain = null) {
-    resultReviewFilter = "all";
-    let questions;
-    if (mode === "full") questions = shuffle(DATA.questions);
-    else if (mode === "domain") questions = shuffle(DATA.questions.filter(q => q.d === domain));
-    else {
-      const counts = {1:3,2:3,3:2,4:2};
-      questions = shuffle(Object.entries(counts).flatMap(([d, count]) => shuffle(DATA.questions.filter(q => q.d === Number(d))).slice(0, count)));
-    }
-    exam = {
-      mode, domain, questions, current:0, answers:{}, flags:[],
-      remaining: mode === "full" ? 130 * 60 : mode === "quick" ? 20 * 60 : null,
-      initialSeconds: mode === "full" ? 130 * 60 : mode === "quick" ? 20 * 60 : null,
-      startedAt: Date.now(), paused:false, finished:false
-    };
-    startTimer();
-    renderPractice();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function discardUnsaved(next) {
+  if (!finished || finished.status === 'saved') return next();
+  if (finished.status === 'saving') return go('#exam');
+  ask('<h2 id="dlg-title">Discard this unsaved result?</h2><p>You can return to the result to try saving it again.</p>' +
+    '<form method="dialog" class="acts"><button class="btn btn-ink" value="keep">Keep result</button><button class="btn" value="discard">Discard result</button></form>',
+    value => { if (value === 'discard') next(); else go('#exam'); });
+}
+/* Copy a question with its options in a new order. `c` follows the options. */
+function deal({ id, t, q, o, c, ex, src }) {
+  const order = shuffle(o.map((_, i) => i));
+  return { id, t, q, o: order.map(i => o[i]), c: order.flatMap((from, to) => c.includes(from) ? [to] : []), ex, src };
+}
+function startExam(type) {
+  if (exam) return go('#exam');
+  discardUnsaved(() => {
+    const e = EXAMS[type], domain = e ? null : +type;
+    const picked = e ? Object.entries(e.mix).flatMap(([d, n]) => shuffle(inDomain(d)).slice(0, n)) : inDomain(domain);
+    exam = { id: newExamId('draft'), mode: e ? type : 'domain', domain, name: e ? e.name : DOMAINS[domain].name + ' drill', min: e ? e.min : 0,
+      qs: shuffle(picked).map(deal), i: 0, a: [], flags: new Set(), start: Date.now(), paused: null };
+    finished = null;
+    mapOpen = wide.matches;
+    rememberAttempt();
+    clearInterval(ticker);
+    ticker = setInterval(tick, 500);
+    go('#exam');
+  });
+}
+function tick() {
+  $('nav-live').textContent = exam?.min ? clockText() : '';
+  if (!exam) return clearInterval(ticker);
+  document.querySelectorAll('[data-clock]').forEach(el => {
+    el.textContent = clockText();
+    el.classList.toggle('low', left() < 300);
+  });
+  if (left() <= 0) finishExam(true);
+}
+function cells(qs, cls, attrs) {
+  const two = qs.length > 33;
+  return '<div class="cells' + (two ? ' two' : '') + '" style="--across:' + (two ? 33 : qs.length) + '">' + qs.map((q, i) => '<button type="button" class="cell' + cls(q, i) + '" ' + attrs(q, i) + '>' + (i + 1) + '</button>').join('') + '</div>';
+}
+function drills() {
+  return row('<h2>Domain drills</h2><p>Every question from one domain, with no clock. A drill fills in your question sheet but does not change your readiness.</p>',
+    '<div class="mods plain">' + Object.keys(DOMAINS).map(d => '<button type="button" data-start="' + d + '"><span><span class="t">' + esc(DOMAINS[d].full) + '</span><small>' + plural(inDomain(d).length, 'question') + ', untimed</small></span>' + icon(ICON.go) + '</button>').join('') + '</div>');
+}
+function showExam() {
+  if (finished) return showResult();
+  if (!exam) {
+    view.innerHTML = row('<h1>Practice exam</h1><p>Answer in any order, flag what you are unsure of, and pause when you need to. You see the answers after you finish.</p>', starts()) + drills() + examHistory(results());
+    return;
   }
-
-  function startTimer() {
-    clearInterval(timerHandle);
-    if (!exam || exam.remaining == null || exam.finished) return;
-    timerHandle = setInterval(() => {
-      if (!exam || exam.paused || exam.finished) return;
-      exam.remaining -= 1;
-      const timer = $("#exam-timer");
-      if (timer) {
-        timer.querySelector("span").textContent = formatTime(exam.remaining);
-        timer.classList.toggle("warning", exam.remaining <= 300);
-      }
-      if (exam.remaining <= 0) submitExam(true);
-    }, 1000);
-  }
-
-  function renderQuestion() {
-    const q = exam.questions[exam.current];
-    const selected = exam.answers[q.id] || [];
-    const domain = DATA.domains[q.d];
-    const answered = Object.keys(exam.answers).filter(id => exam.answers[id]?.length).length;
-    const progress = Math.round((exam.current + 1) / exam.questions.length * 100);
-    const options = q.o.map((option, i) => `<label class="option ${selected.includes(i) ? "selected" : ""}">
-      <input type="${q.multi ? "checkbox" : "radio"}" name="answer" value="${i}" ${selected.includes(i) ? "checked" : ""}>
-      <span class="option-marker">${String.fromCharCode(65 + i)}</span><span class="option-text">${safe(option)}</span>
-    </label>`).join("");
-    const jumps = exam.questions.map((item, i) => `<button class="question-jump ${i === exam.current ? "current" : ""} ${exam.answers[item.id]?.length ? "answered" : ""} ${exam.flags.includes(item.id) ? "flagged" : ""}" data-jump="${i}" aria-label="Question ${i + 1}${exam.answers[item.id]?.length ? ", answered" : ""}${exam.flags.includes(item.id) ? ", flagged" : ""}">${i + 1}</button>`).join("");
-    const label = exam.mode === "full" ? "Exam simulation" : exam.mode === "quick" ? "Quick sprint" : `${DATA.domains[exam.domain].name} drill`;
-
-    $("#practice-view").innerHTML = `
-      <div class="quiz-top">
-        <div class="quiz-progress"><div class="quiz-progress-row"><span>${safe(label)}</span><span>${exam.current + 1} / ${exam.questions.length}</span></div><div class="progress-track"><div class="progress-bar" style="--domain-color:var(--orange);width:${progress}%"></div></div></div>
-        ${exam.remaining == null ? "" : `<div class="timer ${exam.remaining <= 300 ? "warning" : ""}" id="exam-timer">${clockIcon}<span>${formatTime(exam.remaining)}</span></div>`}
-      </div>
-      <div class="quiz-shell">
-        <section class="card question-card" style="--domain-color:${domain.color}">
-          <div class="question-meta"><span class="domain-tag">Domain ${q.d} · ${safe(domain.name)}</span><span class="selection-hint">${q.multi ? `Select ${q.c.length} responses` : "Select one response"}</span></div>
-          <h2>${safe(q.q)}</h2>
-          <div class="options">${options}</div>
-          <footer class="question-footer">
-            <button class="button secondary flag-button ${exam.flags.includes(q.id) ? "active" : ""}" id="flag-question">${exam.flags.includes(q.id) ? "Flagged" : "Flag for review"}</button>
-            <div><button class="button secondary" id="previous-question" ${exam.current === 0 ? "disabled" : ""}>Previous</button><button class="button" id="next-question">${exam.current === exam.questions.length - 1 ? "Review" : `Next ${arrowIcon}`}</button></div>
-          </footer>
-        </section>
-        <aside class="card quiz-sidebar">
-          <div class="card-heading"><h3>Question map</h3><span class="selection-hint">${answered}/${exam.questions.length}</span></div>
-          <div class="question-grid">${jumps}</div>
-          <div class="quiz-legend"><span class="legend-key"><span class="legend-swatch" style="background:var(--orange)"></span>Current</span><span class="legend-key"><span class="legend-swatch" style="background:rgba(65,214,163,.2)"></span>Answered</span><span class="legend-key"><span class="legend-swatch" style="background:var(--yellow)"></span>Flagged</span></div>
-          <div class="card-actions">
-            ${exam.remaining == null ? "" : `<button class="button secondary" id="pause-exam">${exam.paused ? "Resume" : "Pause"}</button>`}
-            <button class="button secondary" id="finish-exam">Finish & score</button>
-            <button class="button ghost" id="exit-exam">Exit session</button>
-          </div>
-        </aside>
-      </div>`;
-    $$(".option input", $("#practice-view")).forEach(input => input.addEventListener("change", () => selectAnswer(q, Number(input.value))));
-    $$("[data-jump]", $("#practice-view")).forEach(btn => btn.addEventListener("click", () => { exam.current = Number(btn.dataset.jump); renderQuestion(); }));
-    $("#previous-question").addEventListener("click", () => { exam.current -= 1; renderQuestion(); });
-    $("#next-question").addEventListener("click", () => { if (exam.current < exam.questions.length - 1) { exam.current += 1; renderQuestion(); } else showReviewSummary(); });
-    $("#flag-question").addEventListener("click", () => toggleFlag(q.id));
-    $("#finish-exam").addEventListener("click", showReviewSummary);
-    $("#exit-exam").addEventListener("click", () => { clearInterval(timerHandle); exam = null; renderPractice(); toast("Practice session closed."); });
-    if ($("#pause-exam")) $("#pause-exam").addEventListener("click", togglePause);
-    if (exam.paused) showPauseOverlay();
-  }
-
-  function selectAnswer(q, index) {
-    const selected = exam.answers[q.id] || [];
-    if (!q.multi) exam.answers[q.id] = [index];
-    else if (selected.includes(index)) exam.answers[q.id] = selected.filter(i => i !== index);
-    else if (selected.length < q.c.length) exam.answers[q.id] = [...selected, index];
-    else { toast(`Select exactly ${q.c.length} responses.`); return; }
-    renderQuestion();
-  }
-
-  function toggleFlag(id) {
-    exam.flags = exam.flags.includes(id) ? exam.flags.filter(item => item !== id) : [...exam.flags, id];
-    renderQuestion();
-  }
-
-  function togglePause() {
-    exam.paused = !exam.paused;
-    renderQuestion();
-  }
-
-  function showPauseOverlay() {
-    const shell = $(".quiz-shell");
-    if (!shell) return;
-    shell.style.filter = "blur(5px)";
-    shell.style.pointerEvents = "none";
-    const overlay = document.createElement("div");
-    overlay.className = "modal-backdrop";
-    overlay.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-label="Exam paused"><span class="modal-icon">${clockIcon}</span><h2>Session paused</h2><p>The timer is stopped. Resume when you are ready.</p><button class="button" id="resume-overlay">Resume session</button></section>`;
-    $("#practice-view").appendChild(overlay);
-    $("#resume-overlay").addEventListener("click", togglePause);
-  }
-
-  function showReviewSummary() {
-    const unanswered = exam.questions.filter(q => !exam.answers[q.id]?.length).length;
-    const flagged = exam.flags.length;
-    $("#practice-view").innerHTML = `<section class="card card-pad" style="max-width:720px;margin:auto;text-align:center"><span class="modal-icon" style="margin-inline:auto">${questionIcon}</span><p class="eyebrow">Before scoring</p><h1 id="practice-title" style="font-size:2.4rem;margin-inline:auto">Review your session</h1><p class="hero-copy" style="margin-inline:auto">${unanswered ? `${unanswered} question${unanswered === 1 ? " is" : "s are"} unanswered.` : "Every question has a response."} ${flagged ? `${flagged} question${flagged === 1 ? " is" : "s are"} flagged.` : "No questions are flagged."}</p><div class="hero-actions" style="justify-content:center"><button class="button secondary" id="return-exam">Return to questions</button><button class="button" id="confirm-submit">Submit and score</button></div></section>`;
-    $("#return-exam").addEventListener("click", renderQuestion);
-    $("#confirm-submit").addEventListener("click", () => submitExam(false));
-  }
-
-  function sameAnswers(a = [], b = []) {
-    return a.length === b.length && [...a].sort().every((value, i) => value === [...b].sort()[i]);
-  }
-
-  function submitExam(timedOut) {
-    if (!exam || exam.finished) return;
-    clearInterval(timerHandle);
-    let correct = 0;
-    const breakdown = {};
-    exam.questions.forEach(q => {
-      const right = sameAnswers(exam.answers[q.id] || [], q.c);
-      if (right) correct += 1;
-      breakdown[q.d] ||= { correct:0, total:0 };
-      breakdown[q.d].total += 1;
-      if (right) breakdown[q.d].correct += 1;
-    });
-    const score = Math.round(correct / exam.questions.length * 100);
-    const elapsed = exam.initialSeconds == null ? Math.round((Date.now() - exam.startedAt) / 1000) : exam.initialSeconds - Math.max(0, exam.remaining);
-    const label = exam.mode === "full" ? "Exam simulation" : exam.mode === "quick" ? "Quick sprint" : `${DATA.domains[exam.domain].name} drill`;
-    const result = { date:new Date().toISOString(), score, correct, total:exam.questions.length, duration:elapsed, label, breakdown };
-    state.history.unshift(result);
-    state.history = state.history.slice(0, 20);
-    saveState();
-    exam.finished = true;
-    exam.result = result;
-    exam.timedOut = timedOut;
-    renderResults();
-  }
-
-  function renderResults() {
-    const r = exam.result;
-    const met = r.score >= 72;
-    const rows = Object.entries(r.breakdown).map(([d, item]) => {
-      const domain = DATA.domains[d];
-      const p = Math.round(item.correct / item.total * 100);
-      return `<div class="domain-row" style="--domain-color:${domain.color}"><div class="domain-label"><span class="domain-dot"></span>${safe(domain.name)}</div><div class="progress-track"><div class="progress-bar" style="width:${p}%"></div></div><span class="domain-score">${p}%</span></div>`;
-    }).join("");
-    const reviewItems = exam.questions.map((q, index) => {
-      const selected = exam.answers[q.id] || [];
-      const answered = selected.length > 0;
-      const isCorrect = sameAnswers(selected, q.c);
-      return { q, index, selected, status: !answered ? "unanswered" : isCorrect ? "correct" : "wrong" };
-    });
-    const reviewCounts = reviewItems.reduce((counts, item) => {
-      counts[item.status] += 1;
-      return counts;
-    }, { correct:0, wrong:0, unanswered:0 });
-    const filterLabels = { all:"All", correct:"Correct", wrong:"Wrong", unanswered:"Unanswered" };
-    const filterCounts = { all:reviewItems.length, ...reviewCounts };
-    const reviewFilters = Object.entries(filterLabels).map(([value, label]) => `<button class="review-filter ${resultReviewFilter === value ? "active" : ""}" data-result-filter="${value}" aria-pressed="${resultReviewFilter === value}"><span>${label}</span><strong>${filterCounts[value]}</strong></button>`).join("");
-    const filteredReview = resultReviewFilter === "all" ? reviewItems : reviewItems.filter(item => item.status === resultReviewFilter);
-    const review = filteredReview.map(item => {
-      const { q, index, selected, status } = item;
-      const chosen = selected.map(n => q.o[n]).join("; ") || "No response";
-      const correct = q.c.map(n => q.o[n]).join("; ");
-      return `<details class="card review-item review-${status}"><summary><span>${index + 1}. ${safe(q.q)}</span><span class="review-status status-${status}">${filterLabels[status]}</span></summary><div class="review-answer"><p><strong>Your response:</strong> ${safe(chosen)}</p><p><strong>Correct response:</strong> ${safe(correct)}</p><p>${safe(q.ex)}</p><a class="source-link" href="${safe(q.src)}" target="_blank" rel="noopener">${externalIcon}Review official AWS source</a></div></details>`;
-    }).join("");
-    const needsReview = reviewCounts.wrong + reviewCounts.unanswered;
-    $("#practice-view").innerHTML = `
-      <div class="page-header"><div><p class="eyebrow">Session complete</p><h1 id="practice-title">Practice results</h1><p>${exam.timedOut ? "Time expired, so the session was scored automatically." : "Use the breakdown to choose your next study task."}</p></div></div>
-      <section class="card results-hero">
-        <div class="result-ring" style="--result:${r.score};--ring-color:${met ? "var(--green)" : "var(--red)"}"><span>${r.score}%</span></div>
-        <div class="result-summary"><span class="tag" style="--domain-color:${met ? "var(--green)" : "var(--yellow)"}">${met ? "Study benchmark met" : "Keep building"}</span><h2>${r.correct} of ${r.total} correct</h2><p>${met ? "Strong practice result. Review misses and keep testing architecture tradeoffs." : "Focus on the weakest domain below, then retake a fresh question set."} This is raw practice accuracy, not an AWS scaled score.</p><div class="hero-actions"><button class="button" id="new-session">New session</button><button class="button secondary" id="study-weak">Study weakest domain</button></div></div>
-      </section>
-      <div class="grid two-column" style="margin-top:18px">
-        <section class="card card-pad"><div class="card-heading"><h2>Domain breakdown</h2><span class="selection-hint">${formatDuration(r.duration)}</span></div><div class="domain-list">${rows}</div></section>
-        <section class="card card-pad"><div class="card-heading"><h2>Answer review</h2><span class="selection-hint">${needsReview} to review</span></div><p style="color:var(--muted)">Filter the complete answer set by result. Open any question to review its reasoning and official AWS source.</p><div class="review-filter-bar" aria-label="Filter answer review">${reviewFilters}</div></section>
-      </div>
-      <div class="review-list">${review || `<div class="empty-state">${checkIcon}<div><strong>No ${filterLabels[resultReviewFilter].toLowerCase()} answers</strong><br><small>Choose another filter to continue reviewing.</small></div></div>`}</div>`;
-    $("#new-session").addEventListener("click", () => { exam = null; renderPractice(); });
-    $("#study-weak").addEventListener("click", () => {
-      const weakest = Object.entries(r.breakdown).sort((a,b) => (a[1].correct/a[1].total) - (b[1].correct/b[1].total))[0][0];
-      currentModule = DATA.modules.find(m => String(m.domain) === weakest).id;
+  const i = exam.i, q = exam.qs[i], a = exam.a[i] || [], total = exam.qs.length;
+  const options = q.o.map((o, k) => '<label class="opt"><input type="' + (many(q) ? 'checkbox' : 'radio') + '" name="opt" value="' + k + '"' + (a.includes(k) ? ' checked' : '') + '><span class="let" aria-hidden="true">' + LETTERS[k] + '</span><span>' + esc(o) + '</span></label>').join('');
+  view.innerHTML = '<div class="run"><div class="stat"><span class="time" data-clock' + (exam.min ? ' role="timer" aria-label="Time left"' : '') + '></span><span id="n-done"></span><span class="fl" id="n-flag"></span><span class="right"><button class="btn" type="button" id="pause">Pause</button><button class="btn" type="button" id="finish">Finish exam</button></span></div>' +
+    '<details class="map" id="map"' + (mapOpen ? ' open' : '') + '><summary>All questions' + icon(ICON.down) + '</summary>' + cells(exam.qs, () => '', (_, k) => 'data-go="' + k + '"') + '</details></div>' +
+    '<div class="ask"><div class="q-side"><p class="q-no">Question ' + (i + 1) + ' of ' + total + (many(q) ? ' <b>Choose ' + COUNT[q.c.length] + '</b>' : '') + '</p><h1 class="q" id="q" tabindex="-1">' + esc(q.q) + '</h1>' +
+    '<p class="keys"><span><kbd>A</kbd> to <kbd>' + LETTERS[q.o.length - 1] + '</kbd> answer</span><span><kbd>N</kbd> next</span><span><kbd>P</kbd> previous</span><span><kbd>F</kbd> flag</span></p></div>' +
+    '<div class="a-side"><div role="' + (many(q) ? 'group' : 'radiogroup') + '" aria-labelledby="q">' + options + '</div><p class="note" id="note" aria-live="polite"></p>' +
+    '<div class="acts"><button class="btn" type="button" id="prev"' + (i ? '' : ' disabled') + '>Back</button><button class="btn btn-ink next" type="button" id="next">' + (i === total - 1 ? 'Finish exam' : 'Next question') + '</button>' +
+    '<button class="btn flag" type="button" id="flag" aria-pressed="' + exam.flags.has(i) + '">' + icon(ICON.flag) + '<span>Flag</span></button></div></div></div>';
+  $('map').addEventListener('toggle', e => { mapOpen = e.target.open; });
+  paintExam();
+}
+function paintExam() {
+  const n = answered(), total = exam.qs.length, f = exam.flags.size;
+  $('n-done').innerHTML = n + ' of ' + total + '<span> answered</span>';
+  $('n-flag').textContent = f ? f + ' flagged' : '';
+  document.querySelectorAll('[data-go]').forEach((el, k) => {
+    const done = isAnswered(exam.qs[k], exam.a[k]), flag = exam.flags.has(k), now = k === exam.i;
+    const status = done ? 'answered' : exam.a[k]?.length ? 'partly answered' : 'open';
+    el.className = 'cell' + (done ? ' done' : '') + (flag ? ' flagged' : '') + (now ? ' now' : '');
+    el.setAttribute('aria-label', 'Question ' + (k + 1) + ', ' + status + (flag ? ', flagged' : ''));
+    if (now) el.setAttribute('aria-current', 'step'); else el.removeAttribute('aria-current');
+  });
+}
+function choose(k, input) {
+  const q = exam.qs[exam.i], a = exam.a[exam.i] || [];
+  $('note').textContent = '';
+  if (!many(q)) exam.a[exam.i] = [k];
+  else if (a.includes(k)) exam.a[exam.i] = a.filter(x => x !== k);
+  else if (a.length < q.c.length) exam.a[exam.i] = a.concat(k);
+  else $('note').textContent = 'This question takes ' + COUNT[q.c.length] + ' answers. Clear one before choosing another.';
+  rememberAttempt();
+  input.checked = (exam.a[exam.i] || []).includes(k);
+  paintExam();
+}
+function moveTo(k) {
+  if (k < 0 || k >= exam.qs.length) return;
+  exam.i = k;
+  rememberAttempt();
+  showExam();
+  tick();
+  scrollTo(0, 0);
+  $('q')?.focus({ preventScroll: true });
+}
+const next = () => exam.i === exam.qs.length - 1 ? askFinish() : moveTo(exam.i + 1);
+function toggleFlag() {
+  const on = !exam.flags.has(exam.i);
+  if (on) exam.flags.add(exam.i); else exam.flags.delete(exam.i);
+  rememberAttempt();
+  $('flag').setAttribute('aria-pressed', on);
+  paintExam();
+}
+function ask(html, onClose) {
+  dlg.innerHTML = html;
+  dlg.returnValue = '';
+  dlg.className = exam && exam.paused != null ? 'cover' : '';
+  dlg.onclose = () => onClose(dlg.returnValue);
+  dlg.showModal();
+}
+/* The clock stays in view while a dialog is open, running or stopped. */
+const dialogClock = () => exam.min ? '<p class="time" data-clock>' + clockText() + '</p>' : '';
+function pause() {
+  if (!left()) return finishExam(true);
+  exam.paused ??= used();
+  rememberAttempt();
+  ask('<h2 id="dlg-title">Paused</h2><p>The question is hidden' + (exam.min ? ' and the clock is stopped.' : '. Your answers are kept.') + '</p>' + dialogClock() +
+    '<form method="dialog" class="acts"><button class="btn btn-ink" value="go">Resume exam</button><button class="btn" value="finish">Finish exam</button><button class="btn" value="discard">Discard exam</button></form>', v => {
+    if (v === 'finish') return askFinish();
+    if (v === 'discard') return askDiscardExam();
+    exam.start = Date.now() - exam.paused;
+    exam.paused = null;
+    rememberAttempt();
+    if ($('q')) tick(); else route();
+  });
+}
+function askDiscardExam() {
+  ask('<h2 id="dlg-title">Discard this exam?</h2><p>Discarding removes this attempt, including its answers and flags, without recording a score.</p>' +
+    '<form method="dialog" class="acts"><button class="btn btn-ink" value="keep">Back to pause</button><button class="btn" value="discard">Discard exam</button></form>',
+    v => {
+      if (v !== 'discard') return pause();
       exam = null;
-      setView("study");
+      tick();
+      rememberAttempt();
+      go('#exam');
+      view.focus({ preventScroll: true });
     });
-    $$('[data-result-filter]', $("#practice-view")).forEach(button => button.addEventListener("click", () => {
-      resultReviewFilter = button.dataset.resultFilter;
-      renderResults();
-    }));
-  }
-
-  function renderFlashcards() {
-    const categories = ["All", ...new Set(DATA.flashcards.map(card => card.category))];
-    const filtered = DATA.flashcards.filter(card => flashFilter === "All" || card.category === flashFilter);
-    if (flashIndex >= filtered.length) flashIndex = 0;
-    const card = filtered[flashIndex];
-    const mastered = state.masteredCards.includes(card.id);
-    const filters = categories.map(cat => `<button class="filter-button ${cat === flashFilter ? "active" : ""}" data-filter="${safe(cat)}">${safe(cat)}</button>`).join("");
-    $("#flashcards-view").innerHTML = `
-      <div class="page-header"><div><p class="eyebrow">42 architecture cards</p><h1 id="flashcards-title">Build service recall</h1><p>Learn what each service does, when to choose it, and the distinction that commonly matters in architecture scenarios.</p></div><span class="exam-chip"><span class="status-dot"></span>${state.masteredCards.length}/42 mastered</span></div>
-      <div class="flash-toolbar"><div class="filter-group" aria-label="Flashcard categories">${filters}</div><button class="button secondary" id="shuffle-cards">Shuffle cards</button></div>
-      <div class="flash-stage">
-        <div class="flashcard ${flashFlipped ? "flipped" : ""}" id="flashcard" tabindex="0" role="button" aria-label="Flashcard: ${safe(card.term)}. Press Enter to flip.">
-          <div class="flashcard-inner">
-            <section class="flash-face flash-front" aria-hidden="${flashFlipped}" ${flashFlipped ? "inert" : ""}><div class="flash-index"><span>${safe(card.category)}</span><span>${flashIndex + 1} / ${filtered.length}</span></div><div class="flash-content"><span class="domain-tag" style="--domain-color:var(--orange)">Identify the service</span><h2>${safe(card.term)}</h2><p>What does it do, when would an architect choose it, and what distinction should you remember?</p></div><div class="flip-hint">Click or press Enter to reveal</div></section>
-            <section class="flash-face flash-back" aria-hidden="${!flashFlipped}" ${!flashFlipped ? "inert" : ""}><div class="flash-index"><span>${safe(card.category)}</span><span>${mastered ? "Mastered" : "Learning"}</span></div><div class="flash-content"><h2>${safe(card.term)}</h2><p>${safe(card.definition)}</p><div class="flash-detail"><div><strong>CHOOSE IT FOR</strong><span>${safe(card.use)}</span></div><div><strong>WATCH FOR</strong><span>${safe(card.watch)}</span></div></div></div><div class="flip-hint">Click or press Enter to see the prompt</div></section>
-          </div>
-        </div>
-        <div class="flash-nav"><button class="button secondary" id="previous-card" aria-label="Previous flashcard">Previous</button><button class="button secondary mastered-button ${mastered ? "active" : ""}" id="master-card">${checkIcon}${mastered ? "Mastered" : "Mark mastered"}</button><button class="button secondary" id="next-card" aria-label="Next flashcard">Next ${arrowIcon}</button></div>
-      </div>`;
-    $$("[data-filter]", $("#flashcards-view")).forEach(btn => btn.addEventListener("click", () => { flashFilter = btn.dataset.filter; flashIndex = 0; flashFlipped = false; renderFlashcards(); }));
-    const flash = $("#flashcard");
-    flash.addEventListener("click", () => {
-      flashFlipped = !flashFlipped;
-      flash.classList.toggle("flipped", flashFlipped);
-      const front = $(".flash-front", flash);
-      const back = $(".flash-back", flash);
-      front.setAttribute("aria-hidden", String(flashFlipped));
-      back.setAttribute("aria-hidden", String(!flashFlipped));
-      front.inert = flashFlipped;
-      back.inert = !flashFlipped;
+}
+function askFinish() {
+  const open = exam.qs.length - answered(), f = exam.flags.size, paused = exam.paused != null;
+  if (!open) return finishExam();
+  ask('<h2 id="dlg-title">' + plural(open, 'question') + ' still open</h2><p>Blank and partial answers receive no credit.' + (f ? ' You also flagged ' + f + '.' : '') + (exam.min ? paused ? ' The clock is stopped.' : ' The clock is still running.' : '') + '</p>' + dialogClock() +
+    '<form method="dialog" class="acts"><button class="btn btn-ink" value="back">' + (paused ? 'Back to pause' : 'Keep going') + '</button><button class="btn" value="finish">Finish anyway</button></form>',
+    v => {
+      if (!exam) return;
+      if (v === 'finish') finishExam();
+      else if (paused) pause();
     });
-    flash.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flash.click(); } });
-    $("#previous-card").addEventListener("click", () => moveCard(-1, filtered.length));
-    $("#next-card").addEventListener("click", () => moveCard(1, filtered.length));
-    $("#master-card").addEventListener("click", () => toggleMastered(card.id));
-    $("#shuffle-cards").addEventListener("click", () => { flashIndex = Math.floor(Math.random() * filtered.length); flashFlipped = false; renderFlashcards(); toast("Cards shuffled."); });
+}
+function finishExam(timeUp) {
+  const { qs, a, flags, mode, domain, name, min } = exam, total = qs.length;
+  const correct = qs.filter((q, i) => isRight(q, a[i])).length, breakdown = {};
+  qs.forEach((q, i) => {
+    const b = breakdown[q.t[0]] = breakdown[q.t[0]] || { correct: 0, total: 0 };
+    b.total++;
+    if (isRight(q, a[i])) b.correct++;
+  });
+  // A draft can be copied to another tab. Each submission gets its own result ID.
+  const record = { id: newExamId('result'), date: new Date().toISOString(), score: Math.round(correct / total * 100), correct, total,
+    duration: Math.round(min ? Math.min(used() / 1000, min * 60) : used() / 1000), label: name, mode, domain, breakdown,
+    questions: qs.map((q, i) => ({ ...q, a: a[i] || [], flagged: flags.has(i) })) };
+  exam = null;
+  tick();
+  if (dlg.open) { dlg.onclose = null; dlg.close(); }
+  finished = { record, timeUp: !!timeUp, status: 'ready' };
+  saveFinished();
+  go('#exam');
+}
+async function saveFinished() {
+  const f = finished;
+  if (!f || f.status === 'saving' || f.status === 'saved') return;
+  f.retried = f.status === 'failed';
+  f.status = 'saving';
+  rememberAttempt();
+  paintSaveStatus();
+  f.status = await saveExamResult(f.record) ? 'saved' : 'failed';
+  if (finished === f) {
+    rememberAttempt();
+    if (page() === 'overview') repaint(); else paintSaveStatus();
   }
+}
+function paintSaveStatus() {
+  const status = $('save-status'), retry = $('retry-save');
+  if (!status || !finished) return;
+  const { status: state, retried } = finished;
+  status.textContent = state === 'failed' ? 'This browser could not save your result. You can review it here or try saving again.'
+    : state === 'saving' ? 'Saving result…' : retried ? 'Result saved.' : '';
+  status.hidden = !status.textContent;
+  status.classList.toggle('low', state === 'failed');
+  if (state === 'saved' && document.activeElement === retry) status.focus();
+  retry.hidden = state !== 'failed' && !(state === 'saving' && retried);
+  retry.setAttribute('aria-disabled', state === 'saving');
+  $('again').disabled = state === 'saving';
+}
+function showResult() {
+  const { record, timeUp } = finished, { correct, total, score, questions } = record, wrong = total - correct, reviewId = esc(record.id);
+  const state = q => answerState(q, q.a);
+  const tasks = tally(questions.map(q => [q.t, state(q) === 'right' ? true : state(q) === 'wrong' ? false : null]));
+  const title = score >= PASS ? 'At or above the ' + PASS + '% benchmark' : plural(PASS - score, 'point') + ' under the ' + PASS + '% benchmark';
+  const text = (timeUp ? 'Time ran out. ' : '') + correct + ' of ' + total + ' right. ' + (wrong ? 'Go through the ' + plural(wrong, 'question') + ' you missed while they are fresh, or select any number above.' : 'Nothing to correct.');
+  view.innerHTML = '<div class="map reveal">' + cells(questions, q => (state(q) === 'right' ? ' done' : ' wrong') + (q.flagged ? ' flagged' : ''),
+    (q, i) => 'style="--i:' + i + '" data-review="' + reviewId + '" data-at="' + i + '" aria-label="Review question ' + (i + 1) + ', ' + state(q) + (q.flagged ? ', flagged' : '') + '"') + '</div>' +
+    row('<p class="big">' + score + '<span>%</span></p>', '<div class="verdict"><h1>' + title + '</h1><p>' + text + '</p><p id="save-status" role="status" tabindex="-1" hidden></p><div class="acts">' +
+      (wrong ? '<button class="btn btn-red" type="button" data-review="' + reviewId + '" data-filter="wrong">Review missed</button>' : '') +
+      '<button class="btn" type="button" id="retry-save" hidden>Retry save</button><button class="btn" type="button" id="again">New exam</button></div></div>') +
+    row('<h2>Tasks in this exam</h2><p class="soft">Task scores use complete answers. Each row opens the notes for that task.</p>', sheet(tasks));
+  paintSaveStatus();
+}
 
-  function moveCard(delta, count) {
-    flashIndex = (flashIndex + delta + count) % count;
-    flashFlipped = false;
-    renderFlashcards();
+/* ---------- Review ---------- */
+let filter = 'all', jumpTo = null;
+const outside = (url, text) => '<a class="src" href="' + esc(url) + '" target="_blank" rel="noopener">' + text + '<span class="sr"> (opens in a new tab)</span></a>';
+function showReview(id = '') {
+  const r = finished?.record.id === id ? finished.record : getSaved().history.find(x => x.id === id);
+  if (!r?.questions?.length) {
+    view.innerHTML = row('<h1>Exam unavailable</h1>', '<div class="empty">This attempt is no longer in your saved history. <a href="#overview">Return to overview</a></div>');
+    return;
   }
+  const states = r.questions.map(q => answerState(q, q.a));
+  const right = states.filter(s => s === 'right').length, flagged = r.questions.filter(q => q.flagged).length;
+  const tabs = [['all', 'All', r.questions.length], ['wrong', 'Missed', r.questions.length - right], ['correct', 'Right', right]];
+  if (flagged) tabs.push(['flagged', 'Flagged', flagged]);
+  else if (filter === 'flagged') filter = 'all';
+  const shown = r.questions.map((q, n) => ({ q, n, state: states[n] })).filter(({ q, state }) =>
+    filter === 'all' || (filter === 'flagged' ? q.flagged : (filter === 'correct') === (state === 'right')));
+  const answer = (o, k, m) => '<div class="ans' + (k ? ' ok' : m ? ' no' : '') + '">' + icon(k ? ICON.yes : m ? ICON.no : ICON.none) + '<span>' + esc(o) + '</span>' +
+    (k ? '<small>' + (m ? 'Correct, your answer' : 'Correct answer') + '</small>' : m ? '<small>Your answer</small>' : '') + '</div>';
+  const side = '<h1>' + esc(examName(r)) + ', ' + r.score + '%</h1><p>' + when(r) + '. ' + r.correct + ' of ' + r.total + ' right in ' + took(r.duration) + '.</p><div class="filters' + (flagged ? ' has-flags' : '') + '" role="group" aria-label="Show questions">' +
+    tabs.map(t => '<button type="button" data-filter-set="' + t[0] + '" aria-pressed="' + (filter === t[0]) + '">' + t[1] + '<span class="num">' + t[2] + '</span></button>').join('') + '</div>';
+  view.innerHTML = row(side, '<div class="rev">' + (shown.map(({ q, n, state }) => {
+    const label = { right: 'Right', wrong: 'Wrong', blank: 'Skipped', partial: 'Partial answer' }[state];
+    const flag = q.flagged ? '<small class="review-flag">' + icon(ICON.flag) + 'Flagged</small>' : '';
+    return '<article id="r' + n + '"><p class="mark ' + (state === 'right' ? 'ok' : 'no') + '"><span><span class="sr">Question </span>' + (n + 1) + '</span><small>' + label + '</small>' + flag + '</p><div><h2>' + esc(q.q) + '</h2>' + q.o.map((o, k) => answer(o, q.c.includes(k), q.a.includes(k))).join('') +
+      '<p class="why">' + esc(q.ex) + '</p><p class="srcs">' + (moduleById(q.t) ? '<a class="src" href="#study/' + q.t + '">Notes: ' + esc(taskTitle(q.t)) + '</a>' : '') + outside(questionById.get(q.id)?.src || q.src, 'AWS source') + '</p></div></article>';
+  }).join('') || '<p class="empty">' + (filter === 'wrong' ? 'You did not miss any in this exam.' : 'You did not get any right in this exam.') + '</p>') + '</div>', 'full');
+}
 
-  function toggleMastered(id) {
-    const index = state.masteredCards.indexOf(id);
-    if (index >= 0) state.masteredCards.splice(index, 1); else state.masteredCards.push(id);
-    saveState();
-    renderFlashcards();
-    toast(index >= 0 ? "Card returned to learning." : "Card marked mastered.");
+/* ---------- Study guide ---------- */
+function showStudy(id) {
+  const saved = getSaved(), at = modules.findIndex(m => m.id === id), m = modules[at], isDone = x => saved.completedModules.includes(x.id);
+  if (!m) {
+    const score = {}, back = moduleById(saved.lastModule), done = doneCount(saved);
+    progress(saved.history).tasks.forEach(t => { if (t.n) score[t.t] = t.pct; });
+    view.innerHTML = row('<h1>Study guide</h1><p>One module for each official exam task. The percentage is how you do on that task.</p><p class="soft">' + done + ' of ' + modules.length + ' modules completed.</p>' + (back ? '<div class="acts"><a class="btn btn-ink" href="#study/' + back.id + '">Continue module ' + back.id + '</a></div>' : ''),
+      '<nav class="mods" aria-label="Modules">' + Object.keys(DOMAINS).map(d => domainHead(d, '', 'h2') + modules.filter(x => x.domain === +d).map(x =>
+        '<a href="#study/' + x.id + '"><span class="num">' + x.id + '</span><span><span class="t">' + esc(x.title) + '</span>' + (isDone(x) ? '<small class="done">' + icon(ICON.yes) + 'Completed</small>' : '') + '</span><span class="num' + (score[x.id] < PASS ? ' low' : '') + '">' + (score[x.id] != null ? score[x.id] + '%' : '') + '</span></a>').join('')).join('') + '</nav>', 'full');
+    return;
   }
+  if (saved.lastModule !== m.id) changeSaved(s => { s.lastModule = m.id; }); // the reading place is optional
+  const prev = modules[at - 1], nxt = modules[at + 1], d = DOMAINS[m.domain];
+  const parts = [
+    ['Core architecture concepts', m.concepts.map(c => '<h3>' + esc(c[0]) + '</h3><p>' + esc(c[1]) + '</p>').join('')],
+    ['Decision patterns', '<ul>' + m.decisions.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>'],
+    ['Exam lens', '<p>' + esc(m.tip) + '</p>'],
+    ['Official AWS sources', '<ul>' + m.sources.map(s => '<li>' + outside(s[1], esc(s[0])) + '</li>').join('') + '</ul>']
+  ];
+  view.innerHTML = row('<label class="sr" for="mod">Module</label><select class="field" id="mod">' + modules.map(x => '<option value="' + x.id + '"' + (x === m ? ' selected' : '') + '>' + x.id + ' ' + esc(x.title) + '</option>').join('') + '</select>' +
+    '<nav class="toc" aria-label="On this page"><h2>On this page</h2>' + parts.map((p, i) => '<a href="#s' + i + '" data-jump="s' + i + '">' + p[0] + '</a>').join('') + '</nav>',
+    '<div class="read"><article><h1>' + esc(m.title) + '</h1><div class="prose"><p class="soft">Task ' + m.id + '. ' + esc(d.full) + ', ' + d.weight + '% of the exam.</p><p>' + esc(m.summary) + '</p>' +
+    parts.map((p, i) => '<h2 id="s' + i + '">' + p[0] + '</h2>' + p[1]).join('') + '</div>' +
+    '<div class="acts"><button class="btn' + (isDone(m) ? '' : ' btn-ink') + '" type="button" id="done" data-module="' + m.id + '" aria-pressed="' + isDone(m) + '">' + doneLabel(isDone(m)) + '</button></div><div class="turn">' +
+    (prev ? '<a href="#study/' + prev.id + '">Previous: ' + esc(prev.title) + '</a>' : '') + (nxt ? '<a class="fwd" href="#study/' + nxt.id + '">Next: ' + esc(nxt.title) + '</a>' : '') + '</div></article></div>', 'full');
+}
+const doneLabel = on => on ? icon(ICON.yes) + 'Completed' : 'Mark as completed';
+async function toggleDone() {
+  const b = $('done'), on = b.getAttribute('aria-pressed') !== 'true';
+  if (!await setListed('completedModules', b.dataset.module, on)) return cannotSave();
+  b.setAttribute('aria-pressed', on);
+  b.classList.toggle('btn-ink', !on);
+  b.innerHTML = doneLabel(on);
+}
 
-  function renderResources() {
-    const cards = DATA.resources.map(resource => `<article class="card resource-card" style="--resource-color:${resource.color}"><div class="resource-card-head"><span class="resource-card-icon">${externalIcon}</span><div><span class="tag" style="--domain-color:${resource.color}">${safe(resource.type)}</span><h3>${safe(resource.title)}</h3></div></div><p>${safe(resource.desc)}</p><a class="source-link" href="${safe(resource.url)}" target="_blank" rel="noopener">Open official resource ${externalIcon}</a></article>`).join("");
-    $("#resources-view").innerHTML = `
-      <div class="page-header"><div><p class="eyebrow">AWS-owned sources only</p><h1 id="resources-title">Official preparation library</h1><p>Start with the exam guide, fill knowledge gaps in AWS documentation, and verify readiness using AWS Skill Builder's official practice materials.</p></div></div>
-      <section class="card resource-feature"><div><span class="tag" style="--domain-color:var(--orange)">Start here</span><h2>Read the SAA-C03 exam guide first</h2><p>The guide defines the target candidate, response types, scoring model, four weighted domains, every task statement, and the current in-scope service list.</p></div><a class="button" href="${DATA.links.exam}" target="_blank" rel="noopener">Open exam guide ${externalIcon}</a></section>
-      <div class="resource-grid">${cards}</div>
-      <div class="disclaimer"><strong>Independent project:</strong> This reviewer is not affiliated with or endorsed by AWS. It links to AWS-owned sources and uses original summaries and practice questions. Service behavior and exam scope can change, so the official exam guide and AWS documentation take precedence.</div>`;
-  }
+/* ---------- Flashcards ---------- */
+const deck = { cards: FLASHCARDS, q: '', cat: 'all', open: false };
+function showCards() {
+  const cats = [...new Set(FLASHCARDS.map(c => c.category))].sort();
+  view.innerHTML = row('<h1>Flashcards</h1><p>Say what it does and when to choose it before you turn the card.</p><div class="tools">' +
+    '<label class="search"><span class="sr">Search cards</span><input class="field" type="search" id="find" placeholder="Search cards" value="' + esc(deck.q) + '"></label>' +
+    '<label class="cat"><span class="sr">Category</span><select class="field" id="cat"><option value="all">All categories</option>' + cats.map(c => '<option' + (deck.cat === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
+    '<button class="btn" type="button" id="turn"></button><button class="btn" type="button" id="shuffle">Shuffle cards</button></div><p class="soft" id="n-cards" aria-live="polite"></p>', '<div class="cards" id="cards"></div>', 'full');
+  paintCards();
+}
+function cardHtml(c, open, hint) {
+  return '<button type="button" class="card" aria-pressed="' + open + '"><span class="front">' + esc(c.term) + '<small>' + esc(c.category) + (hint ? '<b>Turn the card</b>' : '') + '</small></span>' +
+    '<span class="back"><span><b>' + esc(c.term) + '</b>' + esc(c.definition) + '</span><span>Choose it for: ' + esc(c.use) + '</span><span>Watch for: ' + esc(c.watch) + '</span></span></button>';
+}
+const masterLabel = (on, c) => icon(ICON.yes) + (on ? 'Mastered' : 'Mark as mastered') + '<span class="sr">: ' + esc(c.term) + '</span>';
+function countCards(n, note = '') {
+  $('n-cards').textContent = note + plural(n, 'card') + ' shown. ' + masteredCount(getSaved()) + ' of ' + FLASHCARDS.length + ' mastered.';
+}
+function paintCards(note) {
+  const q = deck.q.trim().toLowerCase(), known = getSaved().masteredCards;
+  const list = deck.cards.filter(c => (deck.cat === 'all' || c.category === deck.cat) && (!q || [c.term, c.definition, c.use, c.watch].join(' ').toLowerCase().includes(q)));
+  $('turn').textContent = deck.open ? 'Hide answers' : 'Show answers';
+  countCards(list.length, note);
+  $('cards').innerHTML = list.map(c => '<div class="deck">' + cardHtml(c, deck.open) + '<button type="button" class="master" data-card="' + c.id + '" aria-pressed="' + known.includes(c.id) + '">' + masterLabel(known.includes(c.id), c) + '</button></div>').join('') ||
+    '<div class="empty"><strong>No card matches</strong>Try part of the service name, or choose all categories.</div>';
+}
+async function toggleMastered(b) {
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  if (!await setListed('masteredCards', +b.dataset.card, on)) return cannotSave();
+  b.setAttribute('aria-pressed', on);
+  b.innerHTML = masterLabel(on, FLASHCARDS.find(c => c.id === +b.dataset.card));
+  if ($('n-cards')) countCards(document.querySelectorAll('.deck').length);
+}
 
-  function formatTime(seconds) {
-    const s = Math.max(0, seconds);
-    const minutes = Math.floor(s / 60);
-    return `${String(minutes).padStart(2,"0")}:${String(s % 60).padStart(2,"0")}`;
-  }
+/* ---------- Resources ---------- */
+function showResources() {
+  view.innerHTML = row('<h1>Resources</h1><p>Pages owned by AWS. Start with the exam guide, then use the documentation to fill the gaps.</p><div class="acts"><a class="btn btn-ink" href="' + links.exam + '" target="_blank" rel="noopener">Open the exam guide<span class="sr"> (opens in a new tab)</span></a></div>' +
+    '<p class="soft">This is an independent project. It is not made or endorsed by AWS. Services and the exam can change, so the AWS pages always come first.</p>',
+    '<div class="mods plain">' + resources.map(x => '<a href="' + esc(x.url) + '" target="_blank" rel="noopener"><span><span class="t">' + esc(x.title) + '</span><small>' + esc(x.desc) + '</small></span>' + icon(ICON.go) + '<span class="sr">(opens in a new tab)</span></a>').join('') + '</div>', 'full');
+}
 
-  function formatDuration(seconds) {
-    if (seconds < 60) return `${seconds}s`;
-    const mins = Math.floor(seconds / 60);
-    return `${mins}m ${seconds % 60}s`;
-  }
-
-  function formatDate(iso) {
-    return new Intl.DateTimeFormat(undefined, { month:"short", day:"numeric", year:"numeric" }).format(new Date(iso));
-  }
-
-  function init() {
-    $$(".nav-button").forEach(btn => btn.addEventListener("click", () => setView(btn.dataset.view)));
-    $$("[data-route]").forEach(link => link.addEventListener("click", e => { e.preventDefault(); setView(link.dataset.route); }));
-    $("#reset-progress").addEventListener("click", () => { $("#confirm-modal").hidden = false; $("#cancel-reset").focus(); });
-    $("#cancel-reset").addEventListener("click", () => { $("#confirm-modal").hidden = true; $("#reset-progress").focus(); });
-    $("#confirm-reset").addEventListener("click", () => {
-      state = { completedModules: [], masteredCards: [], history: [], lastModule:"1.1" };
-      currentModule = "1.1";
-      exam = null;
-      clearInterval(timerHandle);
-      saveState();
-      $("#confirm-modal").hidden = true;
-      renderView(currentView);
-      toast("All local progress was reset.");
+/* ---------- Routing and events ---------- */
+function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+const pages = { overview: showOverview, exam: showExam, study: showStudy, cards: showCards, resources: showResources, review: showReview };
+const OLD_PAGES = { dashboard: 'overview', practice: 'exam', flashcards: 'cards' }; // links from before the redesign
+const page = () => {
+  const name = location.hash.slice(1).split('/')[0];
+  return pages[name] ? name : OLD_PAGES[name] || 'overview';
+};
+function route() {
+  const name = page();
+  document.body.classList.toggle('in-exam', name === 'exam' && !!exam);
+  pages[name](location.hash.split('/')[1]);
+  document.querySelectorAll('[data-nav]').forEach(a => {
+    if (a.dataset.nav === (name === 'review' ? 'exam' : name)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  scrollTo(0, 0);
+  if (jumpTo && $(jumpTo)) $(jumpTo).scrollIntoView();
+  jumpTo = null;
+  if (exam) tick();
+  if (name === 'exam' && exam?.paused != null && !dlg.open) pause();
+}
+function repaint() { const y = scrollY; route(); scrollTo(0, y); }
+function askClear() {
+  ask('<h2 id="dlg-title">Clear saved progress?</h2><p>Clearing removes your saved exams and task scores from this browser. Clearing everything also removes completed modules and mastered cards. It cannot be undone.</p>' +
+    '<form method="dialog" class="acts"><button class="btn btn-ink" value="keep">Keep it</button><button class="btn" value="exams">Clear exams</button><button class="btn" value="all">Clear everything</button></form>',
+    async v => {
+      if (v !== 'exams' && v !== 'all') return;
+      const cleared = await changeSaved(saved => {
+        saved.history = [];
+        if (v === 'all') Object.assign(saved, { completedModules: [], masteredCards: [], lastModule: null });
+      });
+      if (!cleared) return cannotSave();
+      if (finished?.status === 'saved') finished = null;
+      route();
     });
-    $("#confirm-modal").addEventListener("click", e => { if (e.target.id === "confirm-modal") $("#cancel-reset").click(); });
-    document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#confirm-modal").hidden) $("#cancel-reset").click(); });
-    window.addEventListener("hashchange", () => setView(location.hash.slice(1), false));
-    setView(location.hash.slice(1) || "dashboard", false);
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('theme', t); } catch (e) { /* choice lasts for this visit */ }
+  document.querySelectorAll('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeSet === t));
+}
+const buttons = {
+  pause, next, flag: toggleFlag, finish: askFinish, clear: askClear, done: toggleDone,
+  prev: () => moveTo(exam.i - 1),
+  again: () => discardUnsaved(() => { finished = null; rememberAttempt(); go('#exam'); }),
+  'retry-save': saveFinished,
+  older: () => { allShown = !allShown; repaint(); $('older')?.focus({ preventScroll: true }); },
+  turn: () => { deck.open = !deck.open; paintCards(); },
+  shuffle: () => { deck.cards = shuffle(deck.cards); deck.open = false; paintCards('Deck shuffled. '); }
+};
+addEventListener('hashchange', () => { route(); if (!document.activeElement || document.activeElement === document.body) view.focus({ preventScroll: true }); });
+/* Another tab saved something. Show it here too, unless an exam or a dialog is open. */
+addEventListener('storage', e => {
+  if (e.key === KEY && !dlg.open && (page() === 'overview' || (page() === 'exam' && !exam && !finished))) repaint();
+});
+document.addEventListener('input', e => {
+  if (e.target.name === 'opt') choose(+e.target.value, e.target);
+  if (e.target.id === 'find') { deck.q = e.target.value; paintCards(); }
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'cat') { deck.cat = e.target.value; paintCards(); }
+  if (e.target.id === 'mod') go('#study/' + e.target.value);
+});
+document.addEventListener('click', e => {
+  const el = e.target.closest('button,a');
+  if (!el) return;
+  const d = el.dataset;
+  if (buttons[el.id]) buttons[el.id]();
+  else if (d.start) startExam(d.start);
+  else if (d.go) { mapOpen = wide.matches; moveTo(+d.go); }
+  else if (d.review) { filter = d.filter || 'all'; jumpTo = d.at ? 'r' + d.at : null; go('#review/' + d.review); }
+  else if (d.filterSet) { filter = d.filterSet; route(); document.querySelector('[data-filter-set="' + filter + '"]').focus(); }
+  else if (d.themeSet) setTheme(d.themeSet);
+  else if (d.card) toggleMastered(el);
+  else if (d.jump) { e.preventDefault(); $(d.jump).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }
+  else if (el.matches('button.card')) el.setAttribute('aria-pressed', el.getAttribute('aria-pressed') !== 'true');
+  else if (el.classList.contains('skip')) { e.preventDefault(); view.focus(); }
+});
+/* Safari does not draw its focus ring when the arrow keys move between answers. */
+for (const type of ['keydown', 'pointerdown']) addEventListener(type, () => document.body.classList.toggle('by-key', type === 'keydown'), true);
+addEventListener('keydown', e => {
+  if (dlg.open) {
+    // Keep Tab inside the dialog, so a paused question can never be reached.
+    const all = [...dlg.querySelectorAll('button')], end = e.shiftKey ? all[0] : all[all.length - 1];
+    if (e.key === 'Tab' && (document.activeElement === end || !dlg.contains(document.activeElement))) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0]).focus(); }
+    return;
   }
-
-  init();
-})();
+  if (!exam || e.ctrlKey || e.metaKey || e.altKey || !$('q')) return;
+  const k = e.key.toLowerCase(), i = k.length === 1 ? LETTERS.toLowerCase().indexOf(k) : -1;
+  if (k === 'n') next();
+  else if (k === 'p') moveTo(exam.i - 1);
+  else if (k === 'f') toggleFlag();
+  else if (i > -1 && i < exam.qs[exam.i].o.length) {
+    const input = document.querySelectorAll('[name=opt]')[i];
+    input.focus();
+    choose(i, input);
+  }
+});
+addEventListener('beforeunload', e => {
+  if (!canRecover && (exam || (finished && finished.status !== 'saved'))) e.preventDefault();
+});
+let savedTheme = null;
+try { savedTheme = localStorage.getItem('theme'); } catch (e) { /* use the system theme */ }
+setTheme(savedTheme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light'));
+restoreAttempt();
+route();
