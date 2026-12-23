@@ -1,6 +1,6 @@
-# AWS Solution Architect Associate Reviewer
+# AWS Certified Solutions Architect - Associate (SAA-C03) Reviewer
 
-An unofficial study site for the **AWS Certified Solutions Architect - Associate (SAA-C03)** exam: timed practice exams, a study guide and flashcards, each linked to the AWS page it comes from.
+An unofficial browser-based study site for the AWS Certified Solutions Architect - Associate (SAA-C03) exam. Prepare with timed practice exams, domain drills, a 14-module study guide and 42 flashcards. Review explanations and AWS sources, with progress saved in your browser.
 
 ## Live site
 
